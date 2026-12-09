@@ -2339,7 +2339,7 @@ func (s *SubService) genRemark(inbound *model.Inbound, email string, extra strin
 	if s.remarkTemplate != "" {
 		return s.genTemplatedRemark(inbound, s.lookupClient(inbound, email), extra, transport)
 	}
-	return fallbackRemark(formatInboundRemarkWithMultiplier(inbound), extra, email)
+	return appendInboundMultiplier(fallbackRemark(inboundRemark(inbound), extra, email), inbound)
 }
 
 func fallbackRemark(parts ...string) string {

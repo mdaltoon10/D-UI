@@ -1,4 +1,4 @@
-import { formatInboundLabel } from '@/lib/inbounds/label';
+import { formatInboundLabel, formatMultiplierBadge } from '@/lib/inbounds/label';
 import { preferPublicHost, resolveShareHost } from '@/lib/xray/inbound-link';
 import { effectiveMtu } from '@/lib/xray/amneziawg-obfuscation';
 import type { ClientRecord, InboundOption } from '@/hooks/useClients';
@@ -53,8 +53,10 @@ export function buildAmneziaWGClientConfig(
   );
   const address = addressOverride || client.allowedIPs || '10.8.1.2/32';
   const endpoint = `${endpointHost}:${inbound?.port || ''}`;
-  const inboundName = inbound ? formatInboundLabel(inbound.tag, inbound.remark, inbound.trafficMultiplier) : '';
-  const remark = [inboundName, client.email, client.comment].filter(Boolean).join(' - ');
+  const inboundName = inbound ? formatInboundLabel(inbound.tag, inbound.remark) : '';
+  const baseRemark = [inboundName, client.email, client.comment].filter(Boolean).join(' - ');
+  const badge = formatMultiplierBadge(inbound?.trafficMultiplier);
+  const remark = badge ? (baseRemark ? `${baseRemark} ${badge}` : badge) : baseRemark;
 
   // These land unescaped in [Interface]; a newline here would inject a
   // config line (e.g. a rogue PostUp) into the downloaded .conf.

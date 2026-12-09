@@ -1153,7 +1153,7 @@ export function formatInboundRemarkWithMultiplier(remark: string, trafficMultipl
       ? trafficMultiplier
       : 1;
   if (mult === 1) return remark;
-  const suffix = `${mult}x`;
+  const suffix = `(${mult}x)`;
   return remark ? `${remark} ${suffix}` : suffix;
 }
 
@@ -1185,10 +1185,10 @@ export function genAllLinks(input: GenAllLinksInput): GenAllLinksEntry[] {
 
   const addr = resolveAddr(inbound, hostOverride, fallbackHostname);
   const port = inbound.port;
-  const baseRemark = formatInboundRemarkWithMultiplier(remark, inbound.trafficMultiplier);
-
-  const composeRemark = (proxyRemark: string): string =>
-    [baseRemark, proxyRemark].filter((x) => x.length > 0).join('-');
+  const composeRemark = (proxyRemark: string): string => {
+    const joined = [remark, proxyRemark].filter((x) => x.length > 0).join('-');
+    return formatInboundRemarkWithMultiplier(joined, inbound.trafficMultiplier);
+  };
 
   const externals = inbound.streamSettings?.externalProxy;
   if (!externals || externals.length === 0) {
@@ -1284,7 +1284,6 @@ export function genWireguardLinks(input: GenWireguardFanoutInput): string {
   if (inbound.protocol !== 'wireguard') return '';
   const addr = resolveAddr(inbound, hostOverride, fallbackHostname);
   const sep = '-';
-  const baseRemark = formatInboundRemarkWithMultiplier(remark, inbound.trafficMultiplier);
   const baseSettings = inbound.settings as WireguardInboundSettings;
   const peers = wgRenderPeers(baseSettings);
   const settings: WireguardInboundSettings = { ...baseSettings, peers };
@@ -1293,7 +1292,7 @@ export function genWireguardLinks(input: GenWireguardFanoutInput): string {
       settings,
       address: addr,
       port: inbound.port,
-      remark: `${baseRemark}${sep}${i + 1}${wgPeerCommentSuffix(p)}`,
+      remark: formatInboundRemarkWithMultiplier(`${remark}${sep}${i + 1}${wgPeerCommentSuffix(p)}`, inbound.trafficMultiplier),
       peerIndex: i,
     }))
     .join('\r\n');
@@ -1304,7 +1303,6 @@ export function genWireguardConfigs(input: GenWireguardFanoutInput): string {
   if (inbound.protocol !== 'wireguard') return '';
   const addr = resolveAddr(inbound, hostOverride, fallbackHostname);
   const sep = '-';
-  const baseRemark = formatInboundRemarkWithMultiplier(remark, inbound.trafficMultiplier);
   const baseSettings = inbound.settings as WireguardInboundSettings;
   const peers = wgRenderPeers(baseSettings);
   const settings: WireguardInboundSettings = { ...baseSettings, peers };
@@ -1313,7 +1311,7 @@ export function genWireguardConfigs(input: GenWireguardFanoutInput): string {
       settings,
       address: addr,
       port: inbound.port,
-      remark: `${baseRemark}${sep}${i + 1}${wgPeerCommentSuffix(p)}`,
+      remark: formatInboundRemarkWithMultiplier(`${remark}${sep}${i + 1}${wgPeerCommentSuffix(p)}`, inbound.trafficMultiplier),
       peerIndex: i,
     }))
     .join('\r\n');

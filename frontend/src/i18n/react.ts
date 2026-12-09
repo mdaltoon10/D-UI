@@ -31,10 +31,14 @@ export async function readyI18n() {
   if (active !== FALLBACK) {
     const loader = lazyModules[moduleKeyFor(active)] as (() => Promise<{ default: Record<string, unknown> }>) | undefined;
     if (loader) {
-      const mod = await loader();
-      const messages = (mod.default ?? mod) as Record<string, unknown>;
-      i18next.addResourceBundle(active, 'translation', messages, true, true);
-      await i18next.changeLanguage(active);
+      try {
+        const mod = await loader();
+        const messages = (mod.default ?? mod) as Record<string, unknown>;
+        i18next.addResourceBundle(active, 'translation', messages, true, true);
+        await i18next.changeLanguage(active);
+      } catch (err) {
+        console.error('Failed to load language bundle, falling back to en-US:', err);
+      }
     }
   }
   return i18next;

@@ -17,15 +17,19 @@ if (messageContainer) {
   message.config({ getContainer: () => messageContainer });
 }
 
-readyI18n().then(() => {
-  const root = document.getElementById('app');
-  if (root) {
-    createRoot(root).render(
-      <ThemeProvider>
-        <QueryProvider>
-          <LoginPage />
-        </QueryProvider>
-      </ThemeProvider>,
-    );
-  }
-});
+readyI18n()
+  .catch((err) => {
+    console.error('i18n initialization error:', err);
+  })
+  .then(() => {
+    const root = document.getElementById('app');
+    if (root) {
+      createRoot(root).render(
+        <ThemeProvider>
+          <QueryProvider>
+            <LoginPage />
+          </QueryProvider>
+        </ThemeProvider>,
+      );
+    }
+  });

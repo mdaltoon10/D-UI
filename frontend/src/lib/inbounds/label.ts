@@ -1,6 +1,19 @@
 /**
+ * Returns `(<mult>x)` when trafficMultiplier is valid and !== 1, else `''`.
+ */
+export function formatMultiplierBadge(trafficMultiplier?: number): string {
+  const mult =
+    typeof trafficMultiplier === 'number'
+    && Number.isFinite(trafficMultiplier)
+    && trafficMultiplier > 0
+      ? trafficMultiplier
+      : 1;
+  return mult === 1 ? '' : `(${mult}x)`;
+}
+
+/**
  * Display label for an inbound: the remark when one is set, otherwise the
- * inbound tag. Appends `<mult>x` when trafficMultiplier is set and !== 1.
+ * inbound tag. Appends `(<mult>x)` when trafficMultiplier is set and !== 1.
  * Falls back to an empty string when neither is present.
  */
 export function formatInboundLabel(
@@ -10,14 +23,8 @@ export function formatInboundLabel(
 ): string {
   const remarkText = (remark || '').trim();
   const base = remarkText || (tag || '').trim();
-  const mult =
-    typeof trafficMultiplier === 'number'
-    && Number.isFinite(trafficMultiplier)
-    && trafficMultiplier > 0
-      ? trafficMultiplier
-      : 1;
-  if (mult === 1) return base;
-  const badge = `${mult}x`;
+  const badge = formatMultiplierBadge(trafficMultiplier);
+  if (!badge) return base;
   return base ? `${base} ${badge}` : badge;
 }
 
@@ -30,6 +37,9 @@ export function formatTunnelConfigMeta(
   fileName: string;
   qrRemark: string;
 } {
+  const baseInboundName =
+    formatInboundLabel(inbound.tag, inbound.remark) ||
+    (inbound.id != null ? `inbound-${inbound.id}` : '');
   const inboundName =
     formatInboundLabel(inbound.tag, inbound.remark, inbound.trafficMultiplier) ||
     (inbound.id != null ? `inbound-${inbound.id}` : '');
@@ -38,8 +48,10 @@ export function formatTunnelConfigMeta(
   const safeSuffix = suffix ? `-${suffix.replace(/[^\w.-]+/g, '_')}` : '';
   const emailPrefix = email || 'client';
   const fileName = `${emailPrefix}${totalCount > 1 ? safeSuffix : ''}.conf`;
-  const qrRemark =
-    totalCount > 1 && inboundName ? [inboundName, email].filter(Boolean).join(' - ') : email || '';
+  const baseQrRemark =
+    totalCount > 1 && baseInboundName ? [baseInboundName, email].filter(Boolean).join(' - ') : email || '';
+  const badge = formatMultiplierBadge(inbound.trafficMultiplier);
+  const qrRemark = badge ? (baseQrRemark ? `${baseQrRemark} ${badge}` : badge) : baseQrRemark;
 
   return { label, fileName, qrRemark };
 }

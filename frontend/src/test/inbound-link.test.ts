@@ -720,10 +720,10 @@ describe('formatInboundRemarkWithMultiplier', () => {
     expect(formatInboundRemarkWithMultiplier('', 1)).toBe('');
   });
 
-  it('appends <mult>x when multiplier differs from 1', () => {
-    expect(formatInboundRemarkWithMultiplier('Germany', 5)).toBe('Germany 5x');
-    expect(formatInboundRemarkWithMultiplier('Germany', 2.5)).toBe('Germany 2.5x');
-    expect(formatInboundRemarkWithMultiplier('', 5)).toBe('5x');
+  it('appends (<mult>x) when multiplier differs from 1', () => {
+    expect(formatInboundRemarkWithMultiplier('Germany', 5)).toBe('Germany (5x)');
+    expect(formatInboundRemarkWithMultiplier('Germany', 2.5)).toBe('Germany (2.5x)');
+    expect(formatInboundRemarkWithMultiplier('', 5)).toBe('(5x)');
   });
 });
 

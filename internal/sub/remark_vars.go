@@ -28,31 +28,69 @@ type remarkContext struct {
 	security   string
 }
 
-// formatInboundRemarkWithMultiplier appends "<mult>x" (e.g. "5x") next to the
-// inbound remark whenever TrafficMultiplier != 1, leaving 1x/unset inbounds unchanged.
-func formatInboundRemarkWithMultiplier(inbound *model.Inbound) string {
+func inboundRemark(inbound *model.Inbound) string {
+	if inbound == nil {
+		return ""
+	}
+	return inbound.Remark
+}
+
+func trafficMultiplierBadge(inbound *model.Inbound) string {
 	if inbound == nil {
 		return ""
 	}
 	mult := inbound.TrafficMultiplier
-	if math.IsNaN(mult) || math.IsInf(mult, 0) || mult <= 0 {
-		mult = 1
+	if math.IsNaN(mult) || math.IsInf(mult, 0) || mult <= 0 || mult == 1 {
+		return ""
 	}
-	if mult == 1 {
-		return inbound.Remark
-	}
-	suffix := strconv.FormatFloat(mult, 'f', -1, 64) + "x"
-	if inbound.Remark == "" {
-		return suffix
-	}
-	return inbound.Remark + " " + suffix
+	return "(" + strconv.FormatFloat(mult, 'f', -1, 64) + "x)"
 }
 
-// configName is the display name for a link: always the inbound's own remark
-// (with any non-1x multiplier badge). The host endpoint's remark is surfaced
-// only through the {{HOST}} token.
+func appendInboundMultiplier(remark string, inbound *model.Inbound) string {
+	badge := trafficMultiplierBadge(inbound)
+	if badge == "" {
+		return remark
+	}
+	if remark == "" {
+		return badge
+	}
+	return remark + " " + badge
+}
+
+func appendMultiplierToRemarkOutput(out string, inbound *model.Inbound) string {
+	badge := trafficMultiplierBadge(inbound)
+	if badge == "" {
+		return out
+	}
+	if idx := strings.IndexByte(out, '|'); idx >= 0 {
+		head := out[:idx]
+		tail := out[idx:]
+		trimmedRight := strings.TrimRight(head, " ")
+		trailingSpaces := head[len(trimmedRight):]
+		if trimmedRight == "" {
+			return badge + trailingSpaces + tail
+		}
+		return trimmedRight + " " + badge + trailingSpaces + tail
+	}
+	trimmed := strings.TrimRight(out, " ")
+	if trimmed == "" {
+		return badge
+	}
+	return trimmed + " " + badge
+}
+
+// formatInboundRemarkWithMultiplier appends "(<mult>x)" (e.g. "(5x)") next to
+// the inbound remark whenever TrafficMultiplier != 1, leaving 1x/unset inbounds
+// unchanged.
+func formatInboundRemarkWithMultiplier(inbound *model.Inbound) string {
+	return appendInboundMultiplier(inboundRemark(inbound), inbound)
+}
+
+// configName is the base display name for a link: the inbound's own remark.
+// Any non-1x multiplier badge is appended at the end of the rendered name
+// segment so it appears after the client name (e.g. "Inbound-Client (4x)").
 func (ctx remarkContext) configName() string {
-	return formatInboundRemarkWithMultiplier(ctx.inbound)
+	return inboundRemark(ctx.inbound)
 }
 
 // remarkVarRe matches a {{TOKEN}} placeholder. Tokens are uppercase letters and
@@ -683,9 +721,9 @@ func (s *SubService) genTemplatedRemark(inbound *model.Inbound, client model.Cli
 		tmpl = filterRemarkTemplate(translateUISingleBrackets(s.remarkTemplate), displayRemoveTokens)
 	}
 	if out := expandRemarkVars(tmpl, ctx); strings.TrimSpace(out) != "" {
-		return out
+		return appendMultiplierToRemarkOutput(out, inbound)
 	}
-	return ctx.configName()
+	return formatInboundRemarkWithMultiplier(inbound)
 }
 
 // genHostRemark builds one host endpoint's remark for a specific client. With a
@@ -696,5 +734,5 @@ func (s *SubService) genHostRemark(inbound *model.Inbound, client model.Client, 
 	if s.remarkTemplate != "" {
 		return s.genTemplatedRemark(inbound, client, hostRemark, transport)
 	}
-	return fallbackRemark(formatInboundRemarkWithMultiplier(inbound), hostRemark, client.Email)
+	return appendInboundMultiplier(fallbackRemark(inboundRemark(inbound), hostRemark, client.Email), inbound)
 }

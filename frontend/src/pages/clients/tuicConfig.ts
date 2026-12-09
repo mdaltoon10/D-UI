@@ -1,4 +1,4 @@
-import { formatInboundLabel } from '@/lib/inbounds/label';
+import { formatInboundLabel, formatMultiplierBadge } from '@/lib/inbounds/label';
 import { preferPublicHost, resolveShareHost } from '@/lib/xray/inbound-link';
 import type { ClientRecord, InboundOption } from '@/hooks/useClients';
 
@@ -27,8 +27,10 @@ export function buildTuicClientConfig(
     inbound?.nodeAddress ?? '',
     preferPublicHost(host, publicHost),
   );
-  const inboundName = inbound ? formatInboundLabel(inbound.tag, inbound.remark, inbound.trafficMultiplier) : '';
-  const remark = [inboundName, client.email].filter(Boolean).join(' - ') || 'tuic-client';
+  const inboundName = inbound ? formatInboundLabel(inbound.tag, inbound.remark) : '';
+  const baseRemark = [inboundName, client.email].filter(Boolean).join(' - ');
+  const badge = formatMultiplierBadge(inbound?.trafficMultiplier);
+  const remark = (badge ? (baseRemark ? `${baseRemark} ${badge}` : badge) : baseRemark) || 'tuic-client';
 
   const tuicServer = inbound?.tuicServer;
   const alpn =

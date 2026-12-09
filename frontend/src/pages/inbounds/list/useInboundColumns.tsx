@@ -129,7 +129,7 @@ export function useInboundColumns({
             <span>
               {record.remark}
               {record.remark ? ' ' : ''}
-              <Tag color={color} style={{ marginInlineEnd: 0 }}>{mult}x</Tag>
+              <Tag color={color} style={{ marginInlineEnd: 0 }}>({mult}x)</Tag>
             </span>
           );
         },

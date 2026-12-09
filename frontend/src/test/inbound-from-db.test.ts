@@ -172,15 +172,15 @@ describe('inboundFromDb', () => {
       client: { id: '8c14d6f7-2e3b-4a91-9d24-3f7a6b8c1e02', email: 'alice@test' },
       fallbackHostname: FALLBACK_HOST,
     });
-    expect(allEntries[0].remark).toBe('Germany 5x');
-    expect(decodeURIComponent(new URL(allEntries[0].link).hash)).toBe('#Germany 5x');
+    expect(allEntries[0].remark).toBe('Germany (5x)');
+    expect(decodeURIComponent(new URL(allEntries[0].link).hash)).toBe('#Germany (5x)');
 
     const inboundBlock = genInboundLinks({
       inbound: ibFiveX,
       remark: 'Germany',
       fallbackHostname: FALLBACK_HOST,
     });
-    expect(inboundBlock).toContain(`#${encodeURIComponent('Germany 5x')}`);
+    expect(inboundBlock).toContain(`#${encodeURIComponent('Germany (5x)')}`);
 
     const wgFiveX = inboundFromDb({
       ...BASE_DB_FIELDS,
@@ -203,10 +203,10 @@ describe('inboundFromDb', () => {
       streamSettings: '',
     });
     expect(genWireguardLinks({ inbound: wgFiveX, remark: 'WG', fallbackHostname: FALLBACK_HOST })).toContain(
-      `#${encodeURIComponent('WG 5x-1')}`,
+      `#${encodeURIComponent('WG-1 (5x)')}`,
     );
     expect(genWireguardConfigs({ inbound: wgFiveX, remark: 'WG', fallbackHostname: FALLBACK_HOST })).toContain(
-      '# WG 5x-1',
+      '# WG-1 (5x)',
     );
   });
 });

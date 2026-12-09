@@ -91,9 +91,9 @@ describe('buildWireguardClientConfig', () => {
     expect(cfg).not.toContain('Endpoint = :51820');
   });
 
-  it('includes <mult>x in WireGuard remark when inbound trafficMultiplier != 1', () => {
+  it('includes (<mult>x) after client name in WireGuard remark when inbound trafficMultiplier != 1', () => {
     const cfg = buildWireguardClientConfig(client, { ...inbound, trafficMultiplier: 5 }, 'example.com', '');
-    expect(cfg).toContain('# wg-mc 5x - alice');
+    expect(cfg).toContain('# wg-mc - alice (5x)');
 
     const cfgOneX = buildWireguardClientConfig(client, { ...inbound, trafficMultiplier: 1 }, 'example.com', '');
     expect(cfgOneX).toContain('# wg-mc - alice');
@@ -101,22 +101,30 @@ describe('buildWireguardClientConfig', () => {
 });
 
 describe('formatInboundLabel and formatTunnelConfigMeta with trafficMultiplier', () => {
-  it('appends <mult>x when multiplier differs from 1 and keeps 1x unchanged', () => {
+  it('appends (<mult>x) when multiplier differs from 1 and keeps 1x unchanged', () => {
     expect(formatInboundLabel('in-1', 'Germany', 1)).toBe('Germany');
     expect(formatInboundLabel('in-1', 'Germany')).toBe('Germany');
-    expect(formatInboundLabel('in-1', 'Germany', 5)).toBe('Germany 5x');
-    expect(formatInboundLabel('in-1', '', 2.5)).toBe('in-1 2.5x');
+    expect(formatInboundLabel('in-1', 'Germany', 5)).toBe('Germany (5x)');
+    expect(formatInboundLabel('in-1', '', 2.5)).toBe('in-1 (2.5x)');
   });
 
-  it('surfaces <mult>x in tunnel config label and qrRemark while keeping fileName clean', () => {
+  it('surfaces (<mult>x) after client name in tunnel config qrRemark while keeping fileName clean', () => {
     const meta = formatTunnelConfigMeta(
       { id: 7, tag: 'wg-1', remark: 'Germany', trafficMultiplier: 5 },
       'alice',
       2,
     );
-    expect(meta.label).toBe('Germany 5x');
-    expect(meta.qrRemark).toBe('Germany 5x - alice');
+    expect(meta.label).toBe('Germany (5x)');
+    expect(meta.qrRemark).toBe('Germany - alice (5x)');
     expect(meta.fileName).toBe('alice-Germany.conf');
+
+    const singleMeta = formatTunnelConfigMeta(
+      { id: 7, tag: 'wg-1', remark: 'Germany', trafficMultiplier: 4 },
+      'alice',
+      1,
+    );
+    expect(singleMeta.label).toBeUndefined();
+    expect(singleMeta.qrRemark).toBe('alice (4x)');
 
     const metaOneX = formatTunnelConfigMeta(
       { id: 7, tag: 'wg-1', remark: 'Germany', trafficMultiplier: 1 },
