@@ -43,6 +43,12 @@ export function buildClonePayload(dbInbound: DBInbound, port: number, nodeId: nu
     sniffing: sniffingString,
     shareAddrStrategy: dbInbound.shareAddrStrategy,
     shareAddr: dbInbound.shareAddr,
+    trafficMultiplier:
+      typeof dbInbound.trafficMultiplier === 'number'
+      && Number.isFinite(dbInbound.trafficMultiplier)
+      && dbInbound.trafficMultiplier > 0
+        ? dbInbound.trafficMultiplier
+        : 1,
     ...(nodeId != null ? { nodeId } : {}),
   };
 }

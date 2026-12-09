@@ -24,6 +24,7 @@ import type { ClientCountEntry, DBInboundRecord, InboundSpeedEntry, RowAction } 
 interface UseInboundColumnsParams {
   hasAnyRemark: boolean;
   hasAnySubSortIndex: boolean;
+  hasAnyTrafficMultiplier: boolean;
   hasActiveNode: boolean;
   nodesById: Map<number, NodeRecord>;
   clientCount: Record<number, ClientCountEntry>;
@@ -38,6 +39,7 @@ interface UseInboundColumnsParams {
 export function useInboundColumns({
   hasAnyRemark,
   hasAnySubSortIndex,
+  hasAnyTrafficMultiplier,
   hasActiveNode,
   nodesById,
   clientCount,
@@ -116,7 +118,21 @@ export function useInboundColumns({
         dataIndex: 'remark',
         key: 'remark',
         align: 'center',
-        width: 90,
+        width: 120,
+        render: (_, record) => {
+          const mult = typeof record.trafficMultiplier === 'number' && record.trafficMultiplier > 0
+            ? record.trafficMultiplier
+            : 1;
+          if (mult === 1) return record.remark;
+          const color = mult > 1 ? 'volcano' : 'cyan';
+          return (
+            <span>
+              {record.remark}
+              {record.remark ? ' ' : ''}
+              <Tag color={color} style={{ marginInlineEnd: 0 }}>{mult}x</Tag>
+            </span>
+          );
+        },
       });
     }
 
@@ -152,6 +168,27 @@ export function useInboundColumns({
         key: 'subSortIndex',
         align: 'right',
         width: 90,
+      });
+    }
+
+    if (hasAnyTrafficMultiplier) {
+      cols.push({
+        title: (
+          <Tooltip title={t('pages.inbounds.form.trafficMultiplier')}>
+            {t('pages.inbounds.trafficMultiplier')}
+          </Tooltip>
+        ),
+        dataIndex: 'trafficMultiplier',
+        key: 'trafficMultiplier',
+        align: 'center',
+        width: 90,
+        render: (_, record) => {
+          const mult = typeof record.trafficMultiplier === 'number' && record.trafficMultiplier > 0
+            ? record.trafficMultiplier
+            : 1;
+          const color = mult > 1 ? 'volcano' : mult < 1 ? 'cyan' : 'default';
+          return <Tag color={color}>{mult}x</Tag>;
+        },
       });
     }
 
@@ -324,5 +361,5 @@ export function useInboundColumns({
     );
 
     return cols;
-  }, [t, hasAnyRemark, hasAnySubSortIndex, hasActiveNode, nodesById, clientCount, inboundSpeed, subEnable, expireDiff, trafficDiff, datepicker, onRowAction, onSwitchEnable]);
+  }, [t, hasAnyRemark, hasAnySubSortIndex, hasAnyTrafficMultiplier, hasActiveNode, nodesById, clientCount, inboundSpeed, subEnable, expireDiff, trafficDiff, datepicker, onRowAction, onSwitchEnable]);
 }

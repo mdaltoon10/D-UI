@@ -46,7 +46,21 @@ export default function InboundStatsModal({
       footer={null}
       width={360}
       centered
-      title={record ? `#${record.id} ${record.remark || ''}`.trim() : ''}
+      title={
+        record ? (
+          <span>
+            {`#${record.id} ${record.remark || ''}`.trim()}
+            {record.trafficMultiplier != null && record.trafficMultiplier !== 1 && (
+              <>
+                {' '}
+                <Tag color={record.trafficMultiplier > 1 ? 'volcano' : 'cyan'} style={{ marginInlineEnd: 0 }}>
+                  {record.trafficMultiplier}x
+                </Tag>
+              </>
+            )}
+          </span>
+        ) : ''
+      }
       onCancel={onClose}
       destroyOnHidden
     >
@@ -112,6 +126,12 @@ export default function InboundStatsModal({
               {record.total > 0 ? SizeFormatter.sizeFormat(record.total) : <InfinityIcon />}
             </Tag>
           </div>
+          {record.trafficMultiplier != null && record.trafficMultiplier !== 1 && (
+            <div className="stat-row">
+              <span className="stat-label">{t('pages.inbounds.trafficMultiplier')}</span>
+              <Tag color={record.trafficMultiplier > 1 ? 'volcano' : 'cyan'}>{record.trafficMultiplier}x</Tag>
+            </div>
+          )}
           {(() => {
             const speed = inboundSpeed[record.id];
             if (!isActiveSpeed(speed)) return null;

@@ -293,16 +293,17 @@ func (s *InboundService) annotateFallbackParents(db *gorm.DB, inbounds []*model.
 }
 
 type InboundOption struct {
-	Id             int    `json:"id" example:"1"`
-	Remark         string `json:"remark" example:"VLESS-443"`
-	Tag            string `json:"tag" example:"in-443-tcp"`
-	Protocol       string `json:"protocol" example:"vless"`
-	Port           int    `json:"port" example:"443"`
-	TlsFlowCapable bool   `json:"tlsFlowCapable" example:"true"`
-	SsMethod       string `json:"ssMethod"`
-	WgPublicKey    string `json:"wgPublicKey,omitempty"`
-	WgMtu          int    `json:"wgMtu,omitempty"`
-	WgDns          string `json:"wgDns,omitempty"`
+	Id                int     `json:"id" example:"1"`
+	Remark            string  `json:"remark" example:"VLESS-443"`
+	Tag               string  `json:"tag" example:"in-443-tcp"`
+	Protocol          string  `json:"protocol" example:"vless"`
+	Port              int     `json:"port" example:"443"`
+	TrafficMultiplier float64 `json:"trafficMultiplier,omitempty" example:"1"`
+	TlsFlowCapable    bool    `json:"tlsFlowCapable" example:"true"`
+	SsMethod          string  `json:"ssMethod"`
+	WgPublicKey       string  `json:"wgPublicKey,omitempty"`
+	WgMtu             int     `json:"wgMtu,omitempty"`
+	WgDns             string  `json:"wgDns,omitempty"`
 	// Hosting node; nil for this panel's own inbounds. Lets the clients
 	// page map a node filter onto inbound IDs (#4997).
 	NodeId *int `json:"nodeId,omitempty"`
@@ -321,21 +322,22 @@ type InboundOption struct {
 func (s *InboundService) GetInboundOptions(userId int) ([]InboundOption, error) {
 	db := database.GetDB()
 	var rows []struct {
-		Id                int    `gorm:"column:id"`
-		Remark            string `gorm:"column:remark"`
-		Tag               string `gorm:"column:tag"`
-		Protocol          string `gorm:"column:protocol"`
-		Port              int    `gorm:"column:port"`
-		StreamSettings    string `gorm:"column:stream_settings"`
-		Settings          string `gorm:"column:settings"`
-		Listen            string `gorm:"column:listen"`
-		ShareAddr         string `gorm:"column:share_addr"`
-		ShareAddrStrategy string `gorm:"column:share_addr_strategy"`
-		NodeId            *int   `gorm:"column:node_id"`
-		NodeAddress       string `gorm:"column:node_address"`
+		Id                int     `gorm:"column:id"`
+		Remark            string  `gorm:"column:remark"`
+		Tag               string  `gorm:"column:tag"`
+		Protocol          string  `gorm:"column:protocol"`
+		Port              int     `gorm:"column:port"`
+		TrafficMultiplier float64 `gorm:"column:traffic_multiplier"`
+		StreamSettings    string  `gorm:"column:stream_settings"`
+		Settings          string  `gorm:"column:settings"`
+		Listen            string  `gorm:"column:listen"`
+		ShareAddr         string  `gorm:"column:share_addr"`
+		ShareAddrStrategy string  `gorm:"column:share_addr_strategy"`
+		NodeId            *int    `gorm:"column:node_id"`
+		NodeAddress       string  `gorm:"column:node_address"`
 	}
 	err := db.Table("inbounds").
-		Select("inbounds.id, inbounds.remark, inbounds.tag, inbounds.protocol, inbounds.port, inbounds.stream_settings, inbounds.settings, inbounds.listen, inbounds.share_addr, inbounds.share_addr_strategy, inbounds.node_id, COALESCE(nodes.address, '') AS node_address").
+		Select("inbounds.id, inbounds.remark, inbounds.tag, inbounds.protocol, inbounds.port, inbounds.traffic_multiplier, inbounds.stream_settings, inbounds.settings, inbounds.listen, inbounds.share_addr, inbounds.share_addr_strategy, inbounds.node_id, COALESCE(nodes.address, '') AS node_address").
 		Joins("LEFT JOIN nodes ON nodes.id = inbounds.node_id").
 		Where("inbounds.user_id = ?", userId).
 		Order("inbounds.id ASC").
@@ -356,6 +358,7 @@ func (s *InboundService) GetInboundOptions(userId int) ([]InboundOption, error) 
 			Tag:               r.Tag,
 			Protocol:          r.Protocol,
 			Port:              r.Port,
+			TrafficMultiplier: normalizeTrafficMultiplier(r.TrafficMultiplier),
 			TlsFlowCapable:    inboundCanEnableTlsFlow(r.Protocol, r.StreamSettings, r.Settings),
 			SsMethod:          inboundShadowsocksMethod(r.Protocol, r.Settings),
 			WgPublicKey:       wgPublicKey,
@@ -639,6 +642,7 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 		return inbound, false, err
 	}
 	inbound.SubSortIndex = normalizeSubSortIndex(inbound.SubSortIndex)
+	inbound.TrafficMultiplier = normalizeTrafficMultiplier(inbound.TrafficMultiplier)
 	if err := normalizeInboundShareAddressStrict(inbound); err != nil {
 		return inbound, false, err
 	}
@@ -1079,6 +1083,7 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	s.normalizeStreamSettings(inbound)
 	s.normalizeMtprotoSecret(inbound)
 	inbound.SubSortIndex = normalizeSubSortIndex(inbound.SubSortIndex)
+	inbound.TrafficMultiplier = normalizeTrafficMultiplier(inbound.TrafficMultiplier)
 
 	conflict, err := s.checkPortConflict(inbound, inbound.Id)
 	if err != nil {
@@ -1201,6 +1206,7 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 		oldInbound.Total = inbound.Total
 		oldInbound.Remark = inbound.Remark
 		oldInbound.SubSortIndex = inbound.SubSortIndex
+		oldInbound.TrafficMultiplier = inbound.TrafficMultiplier
 		oldInbound.Enable = inbound.Enable
 		oldInbound.ExpiryTime = inbound.ExpiryTime
 		oldInbound.TrafficReset = inbound.TrafficReset

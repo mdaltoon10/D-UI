@@ -1713,6 +1713,12 @@ export const SCHEMAS: Record<string, unknown> = {
         "description": "Total traffic limit in bytes",
         "type": "integer"
       },
+      "trafficMultiplier": {
+        "description": "Consumption multiplier applied to traffic recorded on this inbound (default 1)",
+        "example": 1,
+        "exclusiveMinimum": 0,
+        "type": "number"
+      },
       "trafficReset": {
         "description": "Traffic reset schedule",
         "enum": [
@@ -1748,6 +1754,7 @@ export const SCHEMAS: Record<string, unknown> = {
       "subSortIndex",
       "tag",
       "total",
+      "trafficMultiplier",
       "trafficReset",
       "up"
     ],

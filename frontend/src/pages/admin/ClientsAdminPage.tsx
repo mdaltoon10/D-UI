@@ -578,11 +578,11 @@ function AdminClientsSubList({
           const ib = inboundsById[id];
           const proto = (ib?.protocol || '').toLowerCase();
           const color = INBOUND_PROTOCOL_COLORS[proto] ?? 'default';
-          const compactLabel = formatInboundLabel(ib?.tag, ib?.remark);
+          const compactLabel = formatInboundLabel(ib?.tag, ib?.remark, ib?.trafficMultiplier);
           return (
-            <Tooltip key={id} title={formatInboundLabel(ib?.tag, ib?.remark)}>
+            <Tooltip key={id} title={formatInboundLabel(ib?.tag, ib?.remark, ib?.trafficMultiplier)}>
               <Tag color={color} style={{ margin: 2 }}>
-                {compact ? compactLabel : formatInboundLabel(ib?.tag, ib?.remark)}
+                {compact ? compactLabel : formatInboundLabel(ib?.tag, ib?.remark, ib?.trafficMultiplier)}
               </Tag>
             </Tooltip>
           );

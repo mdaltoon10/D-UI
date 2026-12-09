@@ -34,6 +34,7 @@ export interface Inbound {
   shareAddrStrategy: string;
   shareAddr: string;
   subSortIndex: number;
+  trafficMultiplier: number;
   originNodeGuid: string;
 }
 
@@ -159,6 +160,7 @@ const DEFAULT_INBOUNDS: Inbound[] = [
     shareAddrStrategy: 'web_domain',
     shareAddr: '',
     subSortIndex: 0,
+    trafficMultiplier: 1,
     originNodeGuid: ''
   },
   {
@@ -212,6 +214,7 @@ const DEFAULT_INBOUNDS: Inbound[] = [
     shareAddrStrategy: 'web_domain',
     shareAddr: '',
     subSortIndex: 1,
+    trafficMultiplier: 1,
     originNodeGuid: ''
   }
 ];
@@ -637,6 +640,7 @@ export function handleMockRequest(url: string, _method: string, requestData: unk
       shareAddrStrategy: body.shareAddrStrategy || 'web_domain',
       shareAddr: body.shareAddr || '',
       subSortIndex: inbounds.length,
+      trafficMultiplier: typeof body.trafficMultiplier === 'number' && body.trafficMultiplier > 0 ? body.trafficMultiplier : 1,
       originNodeGuid: ''
     };
 
@@ -668,7 +672,8 @@ export function handleMockRequest(url: string, _method: string, requestData: unk
       sniffing: typeof body.sniffing === 'object' ? JSON.stringify(body.sniffing) : body.sniffing ?? existing.sniffing,
       tag: body.tag ?? existing.tag,
       shareAddrStrategy: body.shareAddrStrategy ?? existing.shareAddrStrategy,
-      shareAddr: body.shareAddr ?? existing.shareAddr
+      shareAddr: body.shareAddr ?? existing.shareAddr,
+      trafficMultiplier: typeof body.trafficMultiplier === 'number' && body.trafficMultiplier > 0 ? body.trafficMultiplier : existing.trafficMultiplier
     };
 
     db.saveInbounds(inbounds);

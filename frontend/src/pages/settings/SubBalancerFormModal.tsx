@@ -74,9 +74,9 @@ export default function SubBalancerFormModal({
         .filter((ib) => MULTI_CLIENT_PROTOCOLS.has(ib.protocol || ''))
         .filter((ib) => ib.enable || (inboundIds || []).includes(ib.id))
         .map((ib) => ({
-          label: formatInboundLabel(ib.tag, ib.remark),
+          label: formatInboundLabel(ib.tag, ib.remark, ib.trafficMultiplier),
           value: ib.id,
-          title: formatInboundLabel(ib.tag, ib.remark),
+          title: formatInboundLabel(ib.tag, ib.remark, ib.trafficMultiplier),
         })),
     [inboundOptionsRaw, inboundIds],
   );

@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  formatInboundRemarkWithMultiplier,
   genHysteriaLink,
   genInboundLinks,
   genShadowsocksLink,
@@ -708,3 +709,21 @@ describe('genVlessLink flow gating (#5322)', () => {
     expect(new URL(link).searchParams.get('flow')).toBe('xtls-rprx-vision');
   });
 });
+
+describe('formatInboundRemarkWithMultiplier', () => {
+  it('leaves remark unchanged when multiplier is omitted, invalid, or 1', () => {
+    expect(formatInboundRemarkWithMultiplier('Germany')).toBe('Germany');
+    expect(formatInboundRemarkWithMultiplier('Germany', 1)).toBe('Germany');
+    expect(formatInboundRemarkWithMultiplier('Germany', 0)).toBe('Germany');
+    expect(formatInboundRemarkWithMultiplier('Germany', -3)).toBe('Germany');
+    expect(formatInboundRemarkWithMultiplier('Germany', Number.NaN)).toBe('Germany');
+    expect(formatInboundRemarkWithMultiplier('', 1)).toBe('');
+  });
+
+  it('appends <mult>x when multiplier differs from 1', () => {
+    expect(formatInboundRemarkWithMultiplier('Germany', 5)).toBe('Germany 5x');
+    expect(formatInboundRemarkWithMultiplier('Germany', 2.5)).toBe('Germany 2.5x');
+    expect(formatInboundRemarkWithMultiplier('', 5)).toBe('5x');
+  });
+});
+

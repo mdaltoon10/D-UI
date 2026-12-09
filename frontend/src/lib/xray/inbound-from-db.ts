@@ -13,6 +13,7 @@ export interface DbInboundLike {
   sniffing: unknown;
   tag?: string;
   remark?: string;
+  trafficMultiplier?: number;
   enable?: boolean;
   expiryTime?: number;
   up?: number;
@@ -45,6 +46,12 @@ export function inboundFromDb(raw: DbInboundLike): Inbound {
     listen: raw.listen ?? '',
     tag: raw.tag ?? '',
     remark: raw.remark ?? '',
+    trafficMultiplier:
+      typeof raw.trafficMultiplier === 'number'
+      && Number.isFinite(raw.trafficMultiplier)
+      && raw.trafficMultiplier > 0
+        ? raw.trafficMultiplier
+        : 1,
     enable: raw.enable ?? true,
     expiryTime: raw.expiryTime ?? 0,
     up: raw.up ?? 0,

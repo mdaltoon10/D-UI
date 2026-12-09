@@ -53,7 +53,7 @@ export function buildAmneziaWGClientConfig(
   );
   const address = addressOverride || client.allowedIPs || '10.8.1.2/32';
   const endpoint = `${endpointHost}:${inbound?.port || ''}`;
-  const inboundName = inbound ? formatInboundLabel(inbound.tag, inbound.remark) : '';
+  const inboundName = inbound ? formatInboundLabel(inbound.tag, inbound.remark, inbound.trafficMultiplier) : '';
   const remark = [inboundName, client.email, client.comment].filter(Boolean).join(' - ');
 
   // These land unescaped in [Interface]; a newline here would inject a

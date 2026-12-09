@@ -1739,6 +1739,12 @@
             "description": "Total traffic limit in bytes",
             "type": "integer"
           },
+          "trafficMultiplier": {
+            "description": "Consumption multiplier applied to traffic recorded on this inbound (default 1)",
+            "example": 1,
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
           "trafficReset": {
             "description": "Traffic reset schedule",
             "enum": [
@@ -1774,6 +1780,7 @@
           "subSortIndex",
           "tag",
           "total",
+          "trafficMultiplier",
           "trafficReset",
           "up"
         ],
@@ -2720,6 +2727,7 @@
                       "subSortIndex": 1,
                       "tag": "in-443-tcp",
                       "total": 0,
+                      "trafficMultiplier": 1,
                       "trafficReset": "never",
                       "up": 0
                     }

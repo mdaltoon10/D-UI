@@ -24,6 +24,7 @@ function sourceInbound() {
     nodeId: 2,
     shareAddrStrategy: 'node',
     shareAddr: '',
+    trafficMultiplier: 2.5,
   });
 }
 
@@ -31,6 +32,7 @@ describe('buildClonePayload', () => {
   it('omits nodeId for a local-panel target so the row stays panel-local', () => {
     const payload = buildClonePayload(sourceInbound(), 23456, null);
     expect(payload).not.toHaveProperty('nodeId');
+    expect(payload.trafficMultiplier).toBe(2.5);
   });
 
   it('carries nodeId for a node target', () => {

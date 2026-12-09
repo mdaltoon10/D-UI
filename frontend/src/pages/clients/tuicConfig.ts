@@ -27,7 +27,7 @@ export function buildTuicClientConfig(
     inbound?.nodeAddress ?? '',
     preferPublicHost(host, publicHost),
   );
-  const inboundName = inbound ? formatInboundLabel(inbound.tag, inbound.remark) : '';
+  const inboundName = inbound ? formatInboundLabel(inbound.tag, inbound.remark, inbound.trafficMultiplier) : '';
   const remark = [inboundName, client.email].filter(Boolean).join(' - ') || 'tuic-client';
 
   const tuicServer = inbound?.tuicServer;

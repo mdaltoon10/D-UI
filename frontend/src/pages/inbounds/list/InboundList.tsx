@@ -100,6 +100,11 @@ export default function InboundList({
     [dbInbounds],
   );
 
+  const hasAnyTrafficMultiplier = useMemo(
+    () => dbInbounds.some((i) => typeof i.trafficMultiplier === 'number' && i.trafficMultiplier > 0 && i.trafficMultiplier !== 1),
+    [dbInbounds],
+  );
+
   const toggleSelect = useCallback((id: number, checked: boolean) => {
     setSelectedRowKeys((prev) => {
       const next = new Set(prev);
@@ -123,6 +128,7 @@ export default function InboundList({
   const columns = useInboundColumns({
     hasAnyRemark,
     hasAnySubSortIndex,
+    hasAnyTrafficMultiplier,
     hasActiveNode,
     nodesById,
     clientCount,

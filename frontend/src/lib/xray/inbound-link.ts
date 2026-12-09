@@ -1145,6 +1145,18 @@ export function genLink(input: GenLinkInput): string {
   }
 }
 
+export function formatInboundRemarkWithMultiplier(remark: string, trafficMultiplier?: number): string {
+  const mult =
+    typeof trafficMultiplier === 'number'
+    && Number.isFinite(trafficMultiplier)
+    && trafficMultiplier > 0
+      ? trafficMultiplier
+      : 1;
+  if (mult === 1) return remark;
+  const suffix = `${mult}x`;
+  return remark ? `${remark} ${suffix}` : suffix;
+}
+
 export interface GenAllLinksEntry {
   remark: string;
   link: string;
@@ -1173,9 +1185,10 @@ export function genAllLinks(input: GenAllLinksInput): GenAllLinksEntry[] {
 
   const addr = resolveAddr(inbound, hostOverride, fallbackHostname);
   const port = inbound.port;
+  const baseRemark = formatInboundRemarkWithMultiplier(remark, inbound.trafficMultiplier);
 
   const composeRemark = (proxyRemark: string): string =>
-    [remark, proxyRemark].filter((x) => x.length > 0).join('-');
+    [baseRemark, proxyRemark].filter((x) => x.length > 0).join('-');
 
   const externals = inbound.streamSettings?.externalProxy;
   if (!externals || externals.length === 0) {
@@ -1229,7 +1242,13 @@ export function genInboundLinks(input: GenInboundLinksInput): string {
     return links.join('\r\n');
   }
   if (inbound.protocol === 'shadowsocks') {
-    return genShadowsocksLink({ inbound, address: addr, port: inbound.port, forceTls: 'same', remark });
+    return genShadowsocksLink({
+      inbound,
+      address: addr,
+      port: inbound.port,
+      forceTls: 'same',
+      remark: formatInboundRemarkWithMultiplier(remark, inbound.trafficMultiplier),
+    });
   }
   if (inbound.protocol === 'wireguard') {
     return genWireguardConfigs({ inbound, remark, hostOverride, fallbackHostname });
@@ -1265,6 +1284,7 @@ export function genWireguardLinks(input: GenWireguardFanoutInput): string {
   if (inbound.protocol !== 'wireguard') return '';
   const addr = resolveAddr(inbound, hostOverride, fallbackHostname);
   const sep = '-';
+  const baseRemark = formatInboundRemarkWithMultiplier(remark, inbound.trafficMultiplier);
   const baseSettings = inbound.settings as WireguardInboundSettings;
   const peers = wgRenderPeers(baseSettings);
   const settings: WireguardInboundSettings = { ...baseSettings, peers };
@@ -1273,7 +1293,7 @@ export function genWireguardLinks(input: GenWireguardFanoutInput): string {
       settings,
       address: addr,
       port: inbound.port,
-      remark: `${remark}${sep}${i + 1}${wgPeerCommentSuffix(p)}`,
+      remark: `${baseRemark}${sep}${i + 1}${wgPeerCommentSuffix(p)}`,
       peerIndex: i,
     }))
     .join('\r\n');
@@ -1284,6 +1304,7 @@ export function genWireguardConfigs(input: GenWireguardFanoutInput): string {
   if (inbound.protocol !== 'wireguard') return '';
   const addr = resolveAddr(inbound, hostOverride, fallbackHostname);
   const sep = '-';
+  const baseRemark = formatInboundRemarkWithMultiplier(remark, inbound.trafficMultiplier);
   const baseSettings = inbound.settings as WireguardInboundSettings;
   const peers = wgRenderPeers(baseSettings);
   const settings: WireguardInboundSettings = { ...baseSettings, peers };
@@ -1292,7 +1313,7 @@ export function genWireguardConfigs(input: GenWireguardFanoutInput): string {
       settings,
       address: addr,
       port: inbound.port,
-      remark: `${remark}${sep}${i + 1}${wgPeerCommentSuffix(p)}`,
+      remark: `${baseRemark}${sep}${i + 1}${wgPeerCommentSuffix(p)}`,
       peerIndex: i,
     }))
     .join('\r\n');

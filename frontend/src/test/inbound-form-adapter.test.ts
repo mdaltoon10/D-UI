@@ -306,6 +306,43 @@ describe('subSortIndex', () => {
   });
 });
 
+describe('trafficMultiplier', () => {
+  it('rawInboundToFormValues defaults to 1 when field is absent or non-positive', () => {
+    expect(rawInboundToFormValues({ ...vlessRow, trafficMultiplier: undefined }).trafficMultiplier).toBe(1);
+    expect(rawInboundToFormValues({ ...vlessRow, trafficMultiplier: 0 }).trafficMultiplier).toBe(1);
+    expect(rawInboundToFormValues({ ...vlessRow, trafficMultiplier: -2 }).trafficMultiplier).toBe(1);
+    expect(rawInboundToFormValues({ ...vlessRow, trafficMultiplier: Number.NaN }).trafficMultiplier).toBe(1);
+  });
+
+  it('rawInboundToFormValues preserves positive integer and fractional multipliers', () => {
+    expect(rawInboundToFormValues({ ...vlessRow, trafficMultiplier: 2 }).trafficMultiplier).toBe(2);
+    expect(rawInboundToFormValues({ ...vlessRow, trafficMultiplier: 0.5 }).trafficMultiplier).toBe(0.5);
+    expect(rawInboundToFormValues({ ...vlessRow, trafficMultiplier: 1.75 }).trafficMultiplier).toBe(1.75);
+  });
+
+  it('trafficMultiplier round-trips through raw → values → payload', () => {
+    const values = rawInboundToFormValues({ ...vlessRow, trafficMultiplier: 2.5 });
+    const payload = formValuesToWirePayload(values);
+    expect(payload.trafficMultiplier).toBe(2.5);
+    const replay = rawInboundToFormValues({ ...vlessRow, trafficMultiplier: payload.trafficMultiplier });
+    expect(replay.trafficMultiplier).toBe(2.5);
+  });
+
+  it('InboundDbFieldsSchema requires a positive number and defaults to 1', () => {
+    const zero = InboundDbFieldsSchema.partial().safeParse({ trafficMultiplier: 0 });
+    expect(zero.success).toBe(false);
+    if (!zero.success) expect(zero.error.issues[0]?.path).toContain('trafficMultiplier');
+
+    const neg = InboundDbFieldsSchema.partial().safeParse({ trafficMultiplier: -1.5 });
+    expect(neg.success).toBe(false);
+    if (!neg.success) expect(neg.error.issues[0]?.path).toContain('trafficMultiplier');
+
+    expect(InboundDbFieldsSchema.partial().safeParse({ trafficMultiplier: 0.5 }).success).toBe(true);
+    expect(InboundDbFieldsSchema.partial().safeParse({ trafficMultiplier: 3 }).success).toBe(true);
+    expect(InboundDbFieldsSchema.parse({}).trafficMultiplier).toBe(1);
+  });
+});
+
 describe('legacy xhttp session keys on edit (#5621)', () => {
   const legacyXhttpRow: RawInboundRow = {
     ...vlessRow,

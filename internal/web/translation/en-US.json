@@ -512,6 +512,7 @@
       "telegramDesc": "Please provide Telegram Chat ID. (use '/id' command in the bot) or ({'@'}userinfobot)",
       "subscriptionDesc": "To find your subscription URL, navigate to the 'Details'. Additionally, you can use the same name for several clients.",
       "subSortIndex": "Sub order",
+      "trafficMultiplier": "Multiplier",
       "same": "Same",
       "inboundInfo": "Inbound Information",
       "exportInbound": "Export Inbound",
@@ -754,6 +755,8 @@
         "shareAddrHelp": "Used only when the share address strategy is Custom. Enter a host or IP without a scheme or port.",
         "subSortIndex": "Subscription sort order",
         "subSortIndexHelp": "Position of this inbound's links in subscription output (sub page and client apps). Lower values come first; equal values keep creation order. Does not affect the panel inbound list.",
+        "trafficMultiplier": "Traffic multiplier",
+        "trafficMultiplierHelp": "Multiplier applied to traffic consumed through this inbound (default 1). For example, 2 counts double traffic and 0.5 counts half.",
         "shareAddrStrategyOptions": {
           "node": "Node address",
           "listen": "Inbound listen",

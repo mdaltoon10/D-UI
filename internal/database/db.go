@@ -124,6 +124,9 @@ func initModels() error {
 	if err := normalizeInboundSubSortIndex(); err != nil {
 		return err
 	}
+	if err := normalizeInboundTrafficMultiplier(); err != nil {
+		return err
+	}
 	if IsPostgres() {
 		if err := resyncPostgresSequences(db, models); err != nil {
 			log.Printf("Error resyncing postgres sequences: %v", err)
@@ -505,6 +508,23 @@ func normalizeInboundSubSortIndex() error {
 	}
 	if res.RowsAffected > 0 {
 		log.Printf("Normalized sub_sort_index on %d inbound(s)", res.RowsAffected)
+	}
+	return nil
+}
+
+// normalizeInboundTrafficMultiplier lifts NULL or non-positive traffic_multiplier
+// values (from rows created before the column existed or legacy nodes) to 1.
+func normalizeInboundTrafficMultiplier() error {
+	if !db.Migrator().HasColumn(&model.Inbound{}, "traffic_multiplier") {
+		return nil
+	}
+	res := db.Exec("UPDATE inbounds SET traffic_multiplier = 1 WHERE traffic_multiplier IS NULL OR traffic_multiplier <= 0")
+	if res.Error != nil {
+		log.Printf("Error normalizing inbound traffic_multiplier: %v", res.Error)
+		return res.Error
+	}
+	if res.RowsAffected > 0 {
+		log.Printf("Normalized traffic_multiplier on %d inbound(s)", res.RowsAffected)
 	}
 	return nil
 }

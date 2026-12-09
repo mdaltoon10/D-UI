@@ -45,7 +45,7 @@ func (s *InboundService) addTrafficLocked(inboundTraffics []*xray.Traffic, clien
 	if err != nil {
 		return false, false, err
 	}
-	err = s.addClientTraffic(tx, clientTraffics)
+	err = s.addClientTrafficWithInbounds(tx, inboundTraffics, clientTraffics)
 	if err != nil {
 		return false, false, err
 	}
@@ -88,33 +88,184 @@ func (s *InboundService) addInboundTraffic(tx *gorm.DB, traffics []*xray.Traffic
 		return nil
 	}
 
-	var err error
+	tags := make([]string, 0, len(traffics))
+	for _, traffic := range traffics {
+		if traffic != nil && traffic.IsInbound && traffic.Tag != "" && (traffic.Up > 0 || traffic.Down > 0) {
+			tags = append(tags, traffic.Tag)
+		}
+	}
+	tags = uniqueNonEmptyStrings(tags)
+	if len(tags) == 0 {
+		return nil
+	}
+
+	multByTag := make(map[string]float64, len(tags))
+	for _, batch := range chunkStrings(tags, sqliteMaxVars) {
+		var rows []struct {
+			Tag               string  `gorm:"column:tag"`
+			TrafficMultiplier float64 `gorm:"column:traffic_multiplier"`
+		}
+		if err := tx.Table("inbounds").
+			Select("tag, traffic_multiplier").
+			Where("node_id IS NULL AND tag IN ?", batch).
+			Scan(&rows).Error; err != nil {
+			return err
+		}
+		for _, r := range rows {
+			multByTag[r.Tag] = normalizeTrafficMultiplier(r.TrafficMultiplier)
+		}
+	}
 
 	for _, traffic := range traffics {
-		if traffic.IsInbound {
-			err = tx.Model(&model.Inbound{}).Where("tag = ? AND node_id IS NULL", traffic.Tag).
-				Updates(map[string]any{
-					"up":   gorm.Expr("up + ?", traffic.Up),
-					"down": gorm.Expr("down + ?", traffic.Down),
-				}).Error
-			if err != nil {
-				return err
-			}
+		if traffic == nil || !traffic.IsInbound || (traffic.Up == 0 && traffic.Down == 0) {
+			continue
+		}
+		mult := multByTag[traffic.Tag]
+		up := applyTrafficMultiplier(traffic.Up, mult)
+		down := applyTrafficMultiplier(traffic.Down, mult)
+		if up == 0 && down == 0 {
+			continue
+		}
+		if err := tx.Model(&model.Inbound{}).Where("tag = ? AND node_id IS NULL", traffic.Tag).
+			Updates(map[string]any{
+				"up":   gorm.Expr("up + ?", up),
+				"down": gorm.Expr("down + ?", down),
+			}).Error; err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTraffic) (err error) {
+func (s *InboundService) resolveClientTrafficMultipliers(
+	tx *gorm.DB,
+	inboundTraffics []*xray.Traffic,
+	dbClientTraffics []*xray.ClientTraffic,
+) (map[string]float64, error) {
+	if len(dbClientTraffics) == 0 {
+		return nil, nil
+	}
+
+	activeTags := make(map[string]struct{})
+	for _, tr := range inboundTraffics {
+		if tr != nil && tr.IsInbound && (tr.Up > 0 || tr.Down > 0) && tr.Tag != "" {
+			activeTags[tr.Tag] = struct{}{}
+		}
+	}
+
+	emails := make([]string, 0, len(dbClientTraffics))
+	inboundIDs := make([]int, 0, len(dbClientTraffics))
+	for _, ct := range dbClientTraffics {
+		if ct == nil {
+			continue
+		}
+		if ct.Email != "" {
+			emails = append(emails, ct.Email)
+		}
+		if ct.InboundId > 0 {
+			inboundIDs = append(inboundIDs, ct.InboundId)
+		}
+	}
+	emails = uniqueNonEmptyStrings(emails)
+	inboundIDs = uniqueInts(inboundIDs)
+
+	type attachedInbound struct {
+		Email             string  `gorm:"column:email"`
+		Tag               string  `gorm:"column:tag"`
+		TrafficMultiplier float64 `gorm:"column:traffic_multiplier"`
+	}
+	attachedByEmail := make(map[string][]attachedInbound, len(emails))
+	for _, batch := range chunkStrings(emails, sqliteMaxVars) {
+		var rows []attachedInbound
+		if err := tx.Table("client_inbounds ci").
+			Select("c.email AS email, i.tag AS tag, i.traffic_multiplier AS traffic_multiplier").
+			Joins("JOIN clients c ON c.id = ci.client_id").
+			Joins("JOIN inbounds i ON i.id = ci.inbound_id").
+			Where("i.node_id IS NULL AND c.email IN ?", batch).
+			Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			key := strings.ToLower(strings.TrimSpace(r.Email))
+			attachedByEmail[key] = append(attachedByEmail[key], r)
+		}
+	}
+
+	fallbackByInboundID := make(map[int]float64, len(inboundIDs))
+	for _, batch := range chunkInts(inboundIDs, sqliteMaxVars) {
+		var rows []struct {
+			Id                int     `gorm:"column:id"`
+			TrafficMultiplier float64 `gorm:"column:traffic_multiplier"`
+		}
+		if err := tx.Table("inbounds").
+			Select("id, traffic_multiplier").
+			Where("node_id IS NULL AND id IN ?", batch).
+			Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			fallbackByInboundID[r.Id] = normalizeTrafficMultiplier(r.TrafficMultiplier)
+		}
+	}
+
+	out := make(map[string]float64, len(dbClientTraffics))
+	for _, ct := range dbClientTraffics {
+		if ct == nil || ct.Email == "" {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(ct.Email))
+		attached := attachedByEmail[key]
+		if len(attached) > 0 {
+			var active []attachedInbound
+			if len(activeTags) > 0 {
+				for _, a := range attached {
+					if _, ok := activeTags[a.Tag]; ok {
+						active = append(active, a)
+					}
+				}
+			}
+			candidates := attached
+			if len(active) > 0 {
+				candidates = active
+			}
+			best := normalizeTrafficMultiplier(candidates[0].TrafficMultiplier)
+			for _, c := range candidates[1:] {
+				if m := normalizeTrafficMultiplier(c.TrafficMultiplier); m > best {
+					best = m
+				}
+			}
+			out[key] = best
+			continue
+		}
+		if mult, ok := fallbackByInboundID[ct.InboundId]; ok {
+			out[key] = mult
+			continue
+		}
+		out[key] = 1
+	}
+	return out, nil
+}
+
+func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTraffic) error {
+	return s.addClientTrafficWithInbounds(tx, nil, traffics)
+}
+
+func (s *InboundService) addClientTrafficWithInbounds(tx *gorm.DB, inboundTraffics []*xray.Traffic, traffics []*xray.ClientTraffic) (err error) {
 	if len(traffics) == 0 {
 		return nil
 	}
 
 	emails := make([]string, 0, len(traffics))
 	for _, traffic := range traffics {
-		emails = append(emails, traffic.Email)
+		if traffic != nil && traffic.Email != "" {
+			emails = append(emails, traffic.Email)
+		}
 	}
-	dbClientTraffics := make([]*xray.ClientTraffic, 0, len(traffics))
+	emails = uniqueNonEmptyStrings(emails)
+	if len(emails) == 0 {
+		return nil
+	}
+	dbClientTraffics := make([]*xray.ClientTraffic, 0, len(emails))
 	// Match purely by email. client_traffics is email-keyed (one shared row per
 	// email regardless of how many inbounds the client is attached to), and these
 	// emails come from the local xray's report, so they always belong to a client
@@ -123,11 +274,14 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 	// mother inbound whenever the node inbound happened to be attached first — its
 	// shared row then carried the node inbound's id (AddClientStat uses OnConflict
 	// DoNothing and never refreshes it), so the local poll skipped it entirely.
-	err = tx.Model(xray.ClientTraffic{}).
-		Where("email IN (?)", emails).
-		Find(&dbClientTraffics).Error
-	if err != nil {
-		return err
+	for _, batch := range chunkStrings(emails, sqliteMaxVars) {
+		var page []*xray.ClientTraffic
+		if err = tx.Model(xray.ClientTraffic{}).
+			Where("email IN ?", batch).
+			Find(&page).Error; err != nil {
+			return err
+		}
+		dbClientTraffics = append(dbClientTraffics, page...)
 	}
 
 	// Avoid empty slice error
@@ -136,6 +290,11 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 	}
 
 	dbClientTraffics, convertedExpiryByEmail, err := s.adjustTraffics(tx, dbClientTraffics)
+	if err != nil {
+		return err
+	}
+
+	multiplierByEmail, err := s.resolveClientTrafficMultipliers(tx, inboundTraffics, dbClientTraffics)
 	if err != nil {
 		return err
 	}
@@ -159,12 +318,15 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 		if !ok || (t.Up == 0 && t.Down == 0) {
 			continue
 		}
+		mult := multiplierByEmail[emailKey]
+		upDelta := applyTrafficMultiplier(t.Up, mult)
+		downDelta := applyTrafficMultiplier(t.Down, mult)
 		if err = tx.Exec(
 			fmt.Sprintf(
 				`UPDATE client_traffics SET up = up + ?, down = down + ?, last_online = %s WHERE email = ?`,
 				database.GreatestExpr("last_online", "?"),
 			),
-			t.Up, t.Down, now, ct.Email,
+			upDelta, downDelta, now, ct.Email,
 		).Error; err != nil {
 			logger.Warning("AddClientTraffic update data ", err)
 		}

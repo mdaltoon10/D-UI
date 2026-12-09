@@ -1,15 +1,28 @@
 /**
  * Display label for an inbound: the remark when one is set, otherwise the
- * inbound tag. Falls back to an empty string when neither is present.
+ * inbound tag. Appends `<mult>x` when trafficMultiplier is set and !== 1.
+ * Falls back to an empty string when neither is present.
  */
-export function formatInboundLabel(tag?: string, remark?: string): string {
+export function formatInboundLabel(
+  tag?: string,
+  remark?: string,
+  trafficMultiplier?: number,
+): string {
   const remarkText = (remark || '').trim();
-  if (remarkText) return remarkText;
-  return (tag || '').trim();
+  const base = remarkText || (tag || '').trim();
+  const mult =
+    typeof trafficMultiplier === 'number'
+    && Number.isFinite(trafficMultiplier)
+    && trafficMultiplier > 0
+      ? trafficMultiplier
+      : 1;
+  if (mult === 1) return base;
+  const badge = `${mult}x`;
+  return base ? `${base} ${badge}` : badge;
 }
 
 export function formatTunnelConfigMeta(
-  inbound: { id?: number; tag?: string; remark?: string },
+  inbound: { id?: number; tag?: string; remark?: string; trafficMultiplier?: number },
   email?: string,
   totalCount = 1,
 ): {
@@ -18,7 +31,7 @@ export function formatTunnelConfigMeta(
   qrRemark: string;
 } {
   const inboundName =
-    formatInboundLabel(inbound.tag, inbound.remark) ||
+    formatInboundLabel(inbound.tag, inbound.remark, inbound.trafficMultiplier) ||
     (inbound.id != null ? `inbound-${inbound.id}` : '');
   const label = totalCount > 1 ? inboundName : undefined;
   const suffix = inbound.remark || inbound.tag || (inbound.id != null ? `${inbound.id}` : '');

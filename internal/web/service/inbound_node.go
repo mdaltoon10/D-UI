@@ -462,6 +462,7 @@ func (s *InboundService) setRemoteTrafficLocked(nodeID int, snap *runtime.Traffi
 				Enable:               snapIb.Enable,
 				Remark:               snapIb.Remark,
 				SubSortIndex:         normalizeSubSortIndex(snapIb.SubSortIndex),
+				TrafficMultiplier:    normalizeTrafficMultiplier(snapIb.TrafficMultiplier),
 				Total:                snapIb.Total,
 				ExpiryTime:           snapIb.ExpiryTime,
 				Up:                   snapIb.Up,
@@ -491,11 +492,25 @@ func (s *InboundService) setRemoteTrafficLocked(nodeID int, snap *runtime.Traffi
 			adoptedSettings = stripped
 		}
 
+		// A remote node running a build with traffic-multiplier support sends its
+		// own normalized > 0 TrafficMultiplier and already scales snapIb.Up/Down
+		// and client deltas locally. A legacy node omits the field (0 in JSON)
+		// and reports unscaled traffic: preserve the master's configured
+		// multiplier instead of resetting it to 1, and scale deltas on master.
+		snapHasMultiplier := snapIb.TrafficMultiplier > 0
+		effectiveMult := normalizeTrafficMultiplier(c.TrafficMultiplier)
+		if snapHasMultiplier {
+			effectiveMult = normalizeTrafficMultiplier(snapIb.TrafficMultiplier)
+		}
+
 		updates := map[string]any{}
 		if !dirty {
 			updates["enable"] = snapIb.Enable
 			updates["remark"] = snapIb.Remark
 			updates["sub_sort_index"] = normalizeSubSortIndex(snapIb.SubSortIndex)
+			if snapHasMultiplier {
+				updates["traffic_multiplier"] = effectiveMult
+			}
 			updates["listen"] = snapIb.Listen
 			updates["port"] = snapIb.Port
 			updates["protocol"] = snapIb.Protocol
@@ -507,9 +522,14 @@ func (s *InboundService) setRemoteTrafficLocked(nodeID int, snap *runtime.Traffi
 			updates["traffic_reset"] = snapIb.TrafficReset
 			updates["last_traffic_reset_time"] = snapIb.LastTrafficResetTime
 		}
-		if !inGrace || (snapIb.Up+snapIb.Down) <= (c.Up+c.Down) {
-			updates["up"] = snapIb.Up
-			updates["down"] = snapIb.Down
+		inboundUp, inboundDown := snapIb.Up, snapIb.Down
+		if !snapHasMultiplier && effectiveMult != 1 {
+			inboundUp = applyTrafficMultiplier(snapIb.Up, effectiveMult)
+			inboundDown = applyTrafficMultiplier(snapIb.Down, effectiveMult)
+		}
+		if !inGrace || (inboundUp+inboundDown) <= (c.Up+c.Down) {
+			updates["up"] = inboundUp
+			updates["down"] = inboundDown
 		}
 		// Physical-home attribution is independent of config-dirty state, so
 		// keep it current even while the node has pending offline edits. Writes
@@ -524,7 +544,8 @@ func (s *InboundService) setRemoteTrafficLocked(nodeID int, snap *runtime.Traffi
 			c.Port != snapIb.Port ||
 			c.Total != snapIb.Total ||
 			c.ExpiryTime != snapIb.ExpiryTime ||
-			c.Enable != snapIb.Enable) {
+			c.Enable != snapIb.Enable ||
+			(snapHasMultiplier && c.TrafficMultiplier != effectiveMult)) {
 			structuralChange = true
 		}
 
@@ -629,6 +650,9 @@ func (s *InboundService) setRemoteTrafficLocked(nodeID int, snap *runtime.Traffi
 			}
 		}
 
+		snapHasMultiplier := snapIb.TrafficMultiplier > 0
+		effectiveMult := normalizeTrafficMultiplier(c.TrafficMultiplier)
+
 		snapEmails := make(map[string]struct{}, len(snapIb.ClientStats))
 		for _, cs := range snapIb.ClientStats {
 			if _, isValid := validSettingsEmails[strings.ToLower(strings.TrimSpace(cs.Email))]; hasParsedSettings && !isValid {
@@ -647,6 +671,10 @@ func (s *InboundService) setRemoteTrafficLocked(nodeID int, snap *runtime.Traffi
 				}
 				if deltaDown = canon.Down - base.Down; deltaDown < 0 {
 					deltaDown = 0
+				}
+				if !snapHasMultiplier && effectiveMult != 1 {
+					deltaUp = applyTrafficMultiplier(deltaUp, effectiveMult)
+					deltaDown = applyTrafficMultiplier(deltaDown, effectiveMult)
 				}
 			}
 

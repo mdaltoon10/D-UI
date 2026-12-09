@@ -59,6 +59,7 @@ export const InboundOptionSchema = z.object({
   tag: z.string().optional(),
   protocol: z.string().optional(),
   port: z.number().optional(),
+  trafficMultiplier: z.number().positive().optional(),
   tlsFlowCapable: z.boolean().optional(),
   ssMethod: z.string().optional(),
   wgPublicKey: z.string().optional(),

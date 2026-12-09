@@ -2,6 +2,7 @@ package sub
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,13 +28,31 @@ type remarkContext struct {
 	security   string
 }
 
-// configName is the display name for a link: always the inbound's own remark.
-// The host endpoint's remark is surfaced only through the {{HOST}} token.
-func (ctx remarkContext) configName() string {
-	if ctx.inbound != nil {
-		return ctx.inbound.Remark
+// formatInboundRemarkWithMultiplier appends "<mult>x" (e.g. "5x") next to the
+// inbound remark whenever TrafficMultiplier != 1, leaving 1x/unset inbounds unchanged.
+func formatInboundRemarkWithMultiplier(inbound *model.Inbound) string {
+	if inbound == nil {
+		return ""
 	}
-	return ""
+	mult := inbound.TrafficMultiplier
+	if math.IsNaN(mult) || math.IsInf(mult, 0) || mult <= 0 {
+		mult = 1
+	}
+	if mult == 1 {
+		return inbound.Remark
+	}
+	suffix := strconv.FormatFloat(mult, 'f', -1, 64) + "x"
+	if inbound.Remark == "" {
+		return suffix
+	}
+	return inbound.Remark + " " + suffix
+}
+
+// configName is the display name for a link: always the inbound's own remark
+// (with any non-1x multiplier badge). The host endpoint's remark is surfaced
+// only through the {{HOST}} token.
+func (ctx remarkContext) configName() string {
+	return formatInboundRemarkWithMultiplier(ctx.inbound)
 }
 
 // remarkVarRe matches a {{TOKEN}} placeholder. Tokens are uppercase letters and
@@ -677,5 +696,5 @@ func (s *SubService) genHostRemark(inbound *model.Inbound, client model.Client, 
 	if s.remarkTemplate != "" {
 		return s.genTemplatedRemark(inbound, client, hostRemark, transport)
 	}
-	return fallbackRemark(inbound.Remark, hostRemark, client.Email)
+	return fallbackRemark(formatInboundRemarkWithMultiplier(inbound), hostRemark, client.Email)
 }

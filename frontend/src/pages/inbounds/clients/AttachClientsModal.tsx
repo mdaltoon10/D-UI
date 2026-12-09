@@ -70,7 +70,7 @@ export default function AttachClientsModal({
     if (!source) return [];
     return (dbInbounds || [])
       .filter((ib) => ib.id !== source.id && isInboundMultiUser(ib))
-      .map((ib) => ({ value: ib.id, label: formatInboundLabel(ib.tag, ib.remark) }));
+      .map((ib) => ({ value: ib.id, label: formatInboundLabel(ib.tag, ib.remark, ib.trafficMultiplier) }));
   }, [dbInbounds, source]);
 
   const filteredRows = useMemo(() => {
@@ -151,7 +151,7 @@ export default function AttachClientsModal({
       }}
       okText={t('pages.inbounds.attachClients')}
       cancelText={t('cancel')}
-      title={t('pages.inbounds.attachClientsTitle', { remark: formatInboundLabel(source?.tag, source?.remark) })}
+      title={t('pages.inbounds.attachClientsTitle', { remark: formatInboundLabel(source?.tag, source?.remark, source?.trafficMultiplier) })}
       width={680}
     >
       {messageContextHolder}

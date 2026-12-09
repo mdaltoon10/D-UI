@@ -76,7 +76,7 @@ export default function SubscriptionBalancersTab({
   const inboundLabels = useMemo(() => {
     const map = new Map<number, string>();
     for (const ib of inboundOptionsRaw ?? []) {
-      map.set(ib.id, formatInboundLabel(ib.tag, ib.remark));
+      map.set(ib.id, formatInboundLabel(ib.tag, ib.remark, ib.trafficMultiplier));
     }
     return map;
   }, [inboundOptionsRaw]);

@@ -29,6 +29,7 @@ export const InboundCoreSchema = z.object({
   down: z.number().int().min(0).default(0),
   total: z.number().int().min(0).default(0),
   remark: z.string().default(''),
+  trafficMultiplier: z.number().positive().default(1),
   enable: z.boolean().default(true),
   expiryTime: z.number().int().default(0),
   listen: z.string().default(''),

@@ -32,6 +32,7 @@ import {
   isSS2022,
 } from '@/lib/xray/protocol-capabilities';
 import {
+  InboundDbFieldsSchema,
   InboundFormBaseSchema,
   InboundFormSchema,
   type InboundFormValues,
@@ -587,6 +588,14 @@ export default function InboundFormModal({
         label={labelWithHint(t('pages.inbounds.form.subSortIndex'), t('pages.inbounds.form.subSortIndexHelp'))}
       >
         <InputNumber min={1} />
+      </Form.Item>
+
+      <Form.Item
+        name="trafficMultiplier"
+        label={labelWithHint(t('pages.inbounds.form.trafficMultiplier'), t('pages.inbounds.form.trafficMultiplierHelp'))}
+        rules={[antdRule(InboundDbFieldsSchema.shape.trafficMultiplier, t)]}
+      >
+        <InputNumber min={0.01} step={0.1} suffix="x" />
       </Form.Item>
 
       <Form.Item

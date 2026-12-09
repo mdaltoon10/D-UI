@@ -36,7 +36,7 @@ export function buildWireguardClientConfig(
   );
   const address = addressOverride || client.allowedIPs || '10.0.0.2/32';
   const endpoint = `${endpointHost}:${inbound?.port || ''}`;
-  const inboundName = inbound ? formatInboundLabel(inbound.tag, inbound.remark) : '';
+  const inboundName = inbound ? formatInboundLabel(inbound.tag, inbound.remark, inbound.trafficMultiplier) : '';
   const remark = [inboundName, client.email, client.comment].filter(Boolean).join(' - ');
   const lines = [
     '[Interface]',

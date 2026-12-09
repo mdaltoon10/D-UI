@@ -44,6 +44,7 @@ export interface RawInboundRow {
   shareAddrStrategy?: string;
   shareAddr?: string;
   subSortIndex?: number;
+  trafficMultiplier?: number;
   clientStats?: unknown;
 }
 
@@ -71,6 +72,7 @@ export interface WireInboundPayload {
   shareAddrStrategy: ShareAddrStrategy;
   shareAddr: string;
   subSortIndex: number;
+  trafficMultiplier: number;
 }
 
 function coerceJsonObject(value: unknown): Record<string, unknown> {
@@ -104,6 +106,10 @@ function coerceShareAddrStrategy(v: unknown): ShareAddrStrategy {
   return typeof v === 'string' && (SHARE_ADDR_STRATEGIES as string[]).includes(v)
     ? (v as ShareAddrStrategy)
     : 'node';
+}
+
+function coerceTrafficMultiplier(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 1;
 }
 
 // Network values that map to a required `${network}Settings` key in
@@ -194,6 +200,7 @@ export function rawInboundToFormValues(row: RawInboundRow): InboundFormValues {
     shareAddrStrategy: coerceShareAddrStrategy(row.shareAddrStrategy),
     shareAddr: row.shareAddr ?? '',
     subSortIndex: Math.max(1, row.subSortIndex ?? 1),
+    trafficMultiplier: coerceTrafficMultiplier(row.trafficMultiplier),
     protocol,
     settings,
   } as InboundFormValues;
@@ -343,6 +350,7 @@ export function formValuesToWirePayload(values: InboundFormValues): WireInboundP
     shareAddrStrategy: values.shareAddrStrategy,
     shareAddr: values.shareAddr,
     subSortIndex: values.subSortIndex,
+    trafficMultiplier: coerceTrafficMultiplier(values.trafficMultiplier),
   };
   if (values.nodeId != null) payload.nodeId = values.nodeId;
   return payload;

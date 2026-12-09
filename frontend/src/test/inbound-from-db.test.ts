@@ -146,6 +146,69 @@ describe('inboundFromDb', () => {
     expect(entries.length).toBeGreaterThan(0);
     expect(entries[0].link).toContain('trojan://');
   });
+
+  it('preserves trafficMultiplier > 0, defaults missing/invalid to 1, and includes <mult>x in share remarks', () => {
+    const baseVless = {
+      ...BASE_DB_FIELDS,
+      remark: 'Germany',
+      protocol: 'vless',
+      settings: {
+        clients: [{ id: '8c14d6f7-2e3b-4a91-9d24-3f7a6b8c1e02', email: 'alice@test', flow: '' }],
+        decryption: 'none',
+      },
+      streamSettings: { network: 'tcp', security: 'none' },
+    };
+    const ibDefault = inboundFromDb(baseVless);
+    expect(ibDefault.trafficMultiplier).toBe(1);
+    const ibInvalid = inboundFromDb({ ...baseVless, trafficMultiplier: 0 });
+    expect(ibInvalid.trafficMultiplier).toBe(1);
+
+    const ibFiveX = inboundFromDb({ ...baseVless, trafficMultiplier: 5 });
+    expect(ibFiveX.trafficMultiplier).toBe(5);
+
+    const allEntries = genAllLinks({
+      inbound: ibFiveX,
+      remark: 'Germany',
+      client: { id: '8c14d6f7-2e3b-4a91-9d24-3f7a6b8c1e02', email: 'alice@test' },
+      fallbackHostname: FALLBACK_HOST,
+    });
+    expect(allEntries[0].remark).toBe('Germany 5x');
+    expect(decodeURIComponent(new URL(allEntries[0].link).hash)).toBe('#Germany 5x');
+
+    const inboundBlock = genInboundLinks({
+      inbound: ibFiveX,
+      remark: 'Germany',
+      fallbackHostname: FALLBACK_HOST,
+    });
+    expect(inboundBlock).toContain(`#${encodeURIComponent('Germany 5x')}`);
+
+    const wgFiveX = inboundFromDb({
+      ...BASE_DB_FIELDS,
+      remark: 'WG',
+      trafficMultiplier: 5,
+      protocol: 'wireguard',
+      settings: {
+        mtu: 1420,
+        secretKey: 'QGVlb2dXc1ZTWGw0ZXBzZndsWmtMaUM5MUlNYjBHWFdYbz0=',
+        peers: [
+          {
+            privateKey: 'iJ2cBkrSGqRwIfYIDIxk7hr5RXfdR93MfJUL7yqkkH8=',
+            publicKey: 'DGSYIcEKAUkA7HhzGSjxLZuV67BR3LeyU0BMLJzNVHQ=',
+            allowedIPs: ['10.0.0.2/32'],
+            keepAlive: 25,
+          },
+        ],
+        noKernelTun: false,
+      },
+      streamSettings: '',
+    });
+    expect(genWireguardLinks({ inbound: wgFiveX, remark: 'WG', fallbackHostname: FALLBACK_HOST })).toContain(
+      `#${encodeURIComponent('WG 5x-1')}`,
+    );
+    expect(genWireguardConfigs({ inbound: wgFiveX, remark: 'WG', fallbackHostname: FALLBACK_HOST })).toContain(
+      '# WG 5x-1',
+    );
+  });
 });
 
 describe('protocol-capability helpers with raw coerced shapes', () => {

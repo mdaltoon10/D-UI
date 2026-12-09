@@ -1,5 +1,7 @@
 package service
 
+import "math"
+
 // sqliteMaxVars is a safe ceiling for the number of bind parameters in a
 // single SQL statement. SQLite's SQLITE_MAX_VARIABLE_NUMBER is 999 on builds
 // before 3.32 and 32766 after; staying under 999 keeps queries portable
@@ -15,6 +17,35 @@ func normalizeSubSortIndex(v int) int {
 		return 1
 	}
 	return v
+}
+
+// normalizeTrafficMultiplier clamps invalid or omitted (zero) multipliers to
+// the 1x baseline so legacy payloads that omit the field never zero out
+// traffic accounting.
+func normalizeTrafficMultiplier(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return 1
+	}
+	return v
+}
+
+// applyTrafficMultiplier scales a non-negative byte delta by multiplier.
+func applyTrafficMultiplier(delta int64, multiplier float64) int64 {
+	if delta <= 0 {
+		return 0
+	}
+	mult := normalizeTrafficMultiplier(multiplier)
+	if mult == 1 {
+		return delta
+	}
+	scaled := math.Round(float64(delta) * mult)
+	if scaled >= float64(math.MaxInt64) {
+		return math.MaxInt64
+	}
+	if scaled < 0 {
+		return 0
+	}
+	return int64(scaled)
 }
 
 // uniqueNonEmptyStrings returns a deduplicated copy of in with empty strings

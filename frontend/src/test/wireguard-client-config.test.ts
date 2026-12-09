@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { formatInboundLabel, formatTunnelConfigMeta } from '@/lib/inbounds/label';
 import { buildWireguardClientConfig } from '@/pages/clients/wireguardConfig';
 import type { ClientRecord, InboundOption } from '@/hooks/useClients';
 
@@ -89,4 +90,41 @@ describe('buildWireguardClientConfig', () => {
     expect(cfg).toContain('Endpoint = wg_gw.corp.lan:51820');
     expect(cfg).not.toContain('Endpoint = :51820');
   });
+
+  it('includes <mult>x in WireGuard remark when inbound trafficMultiplier != 1', () => {
+    const cfg = buildWireguardClientConfig(client, { ...inbound, trafficMultiplier: 5 }, 'example.com', '');
+    expect(cfg).toContain('# wg-mc 5x - alice');
+
+    const cfgOneX = buildWireguardClientConfig(client, { ...inbound, trafficMultiplier: 1 }, 'example.com', '');
+    expect(cfgOneX).toContain('# wg-mc - alice');
+  });
 });
+
+describe('formatInboundLabel and formatTunnelConfigMeta with trafficMultiplier', () => {
+  it('appends <mult>x when multiplier differs from 1 and keeps 1x unchanged', () => {
+    expect(formatInboundLabel('in-1', 'Germany', 1)).toBe('Germany');
+    expect(formatInboundLabel('in-1', 'Germany')).toBe('Germany');
+    expect(formatInboundLabel('in-1', 'Germany', 5)).toBe('Germany 5x');
+    expect(formatInboundLabel('in-1', '', 2.5)).toBe('in-1 2.5x');
+  });
+
+  it('surfaces <mult>x in tunnel config label and qrRemark while keeping fileName clean', () => {
+    const meta = formatTunnelConfigMeta(
+      { id: 7, tag: 'wg-1', remark: 'Germany', trafficMultiplier: 5 },
+      'alice',
+      2,
+    );
+    expect(meta.label).toBe('Germany 5x');
+    expect(meta.qrRemark).toBe('Germany 5x - alice');
+    expect(meta.fileName).toBe('alice-Germany.conf');
+
+    const metaOneX = formatTunnelConfigMeta(
+      { id: 7, tag: 'wg-1', remark: 'Germany', trafficMultiplier: 1 },
+      'alice',
+      2,
+    );
+    expect(metaOneX.label).toBe('Germany');
+    expect(metaOneX.qrRemark).toBe('Germany - alice');
+  });
+});
+
