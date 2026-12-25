@@ -6,9 +6,12 @@
     "ssl-certificates",
     "inbounds",
     "reality",
+    "tuic",
+    "masque",
     "transports",
     "clients",
     "subscription",
+    "routing-profiles",
     "share-links"
   ]
 }

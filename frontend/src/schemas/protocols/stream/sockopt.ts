@@ -33,7 +33,7 @@ export const AddressPortStrategySchema = z.enum([
 export type AddressPortStrategy = z.infer<typeof AddressPortStrategySchema>;
 
 export const HappyEyeballsSchema = z.object({
-  tryDelayMs: z.number().int().min(0).default(0),
+  tryDelayMs: z.number().int().min(0).default(250),
   prioritizeIPv6: z.boolean().default(false),
   interleave: z.number().int().min(1).default(1),
   maxConcurrentTry: z.number().int().min(0).default(4),
@@ -57,14 +57,14 @@ export const SockoptStreamSettingsSchema = z.object({
   tcpMptcp: z.boolean().default(false),
   penetrate: z.boolean().default(false),
   domainStrategy: SockoptDomainStrategySchema.default('AsIs'),
-  // 0 = omit on the wire; xray-core skips sockopt fields <= 0 and uses OS defaults.
-  // Non-zero defaults here previously came from the xray docs *example* (clamp 600,
-  // maxSeg 1440, userTimeout 10000) and were written into every config when the
-  // panel sockopt switch was enabled, throttling long-haul links.
+  // 0 = omit on the wire; the old defaults were the xray docs example and
+  // throttled long-haul links.
   tcpMaxSeg: z.number().int().min(0).default(0),
   dialerProxy: z.string().default(''),
-  tcpKeepAliveInterval: z.number().int().min(0).default(0),
-  tcpKeepAliveIdle: z.number().int().min(0).default(0),
+  // Signed as xray-core accepts: Linux/macOS, a positive idle or interval wins
+  // over a negative counterpart; Windows branches on idle. Keep both values.
+  tcpKeepAliveInterval: z.int32().default(0),
+  tcpKeepAliveIdle: z.int32().default(0),
   tcpUserTimeout: z.number().int().min(0).default(0),
   tcpcongestion: TcpCongestionSchema.default('bbr'),
   V6Only: z.boolean().default(false),

@@ -6,7 +6,7 @@ import { parseMsg } from '@/utils/zodValidate';
 import { AllSetting } from '@/models/setting';
 import {
   AllSettingResponseSchema,
-  AllSettingSchema,
+  AllSettingFieldsSchema,
   type AllSettingInput,
 } from '@/schemas/setting';
 import { keys } from '@/api/queryKeys';
@@ -63,7 +63,7 @@ export function useAllSettings() {
       saved?: AllSetting;
     }): Promise<SettingSaveResult> => {
       const next = { ...payload };
-      const body = AllSettingSchema.partial().safeParse(next);
+      const body = AllSettingFieldsSchema.partial().safeParse(next);
       if (!body.success) {
         console.warn('[zod] setting/update body failed validation', body.error.issues);
       }
@@ -71,12 +71,13 @@ export function useAllSettings() {
         '/panel/api/setting/update',
         body.success ? { ...next, ...body.data } : next,
       );
-      if (msg?.success) {
-        if (saved) markSaved(saved);
-        queryClient.invalidateQueries({ queryKey: keys.settings.all() });
-        queryClient.invalidateQueries({ queryKey: keys.settings.defaults() });
-      }
       return { msg, saved };
+    },
+    onSuccess: ({ msg, saved }) => {
+      if (!msg?.success) return;
+      if (saved) markSaved(saved);
+      queryClient.invalidateQueries({ queryKey: keys.settings.all() });
+      queryClient.invalidateQueries({ queryKey: keys.settings.defaults() });
     },
   });
 

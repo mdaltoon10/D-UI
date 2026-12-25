@@ -1,10 +1,10 @@
 ---
 title: Ссылки для обмена
-description: Форматы ссылок для обмена в D-UI (vless, vmess, trojan, ss, hysteria2, mtproto), переменные шаблона примечания и инспектор ссылок в браузере.
+description: Форматы ссылок для обмена в 3x-ui (vless, vmess, trojan, ss, hysteria2, mtproto), переменные шаблона примечания и инспектор ссылок в браузере.
 icon: Link
 ---
 
-D-UI генерирует **ссылку для обмена** (и QR-код) для каждого клиента. Клиентские приложения,
+3x-ui генерирует **ссылку для обмена** (и QR-код) для каждого клиента. Клиентские приложения,
 такие как v2rayNG, Hiddify и Mihomo, импортируют эти ссылки для собственной настройки.
 
 ## Форматы ссылок
@@ -17,6 +17,8 @@ D-UI генерирует **ссылку для обмена** (и QR-код) д
 | `ss://`        | `ss://<userinfo>@<host>:<port>?<params>#<remark>` (SIP002; Shadowsocks-2022 использует userinfo с процентным кодированием) |
 | `hysteria2://` | `hysteria2://<auth>@<host>:<port>?<params>#<remark>`            |
 | `tg://proxy`   | `tg://proxy?server=…&port=…&secret=…` (MTProto)                 |
+| `tuic://`      | `tuic://<uuid>:<password>@<host>:<port>?<params>#<remark>` (TUIC v5) |
+| `masque://`    | `masque://<host>:<port>?<params>#<remark>` (формат v2rayNG; логин клиента передаётся в параметре `headers`) |
 
 Параметры запроса несут настройки транспорта и безопасности — `security`,
 `sni`, `fp`, `pbk`, `sid`, `spx`, `flow`, `type`, `path`, `host`, `alpn` и

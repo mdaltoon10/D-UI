@@ -2,18 +2,26 @@ package email
 
 import (
 	"bufio"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"net"
 	"net/mail"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
-	"github.com/mdaltoon10/D-UI/v3/internal/database"
+	goi18n "github.com/nicksnyder/go-i18n/v2/i18n"
+	"golang.org/x/text/language"
+
+	"github.com/mdaltoon10/D-UI/v3/internal/database/dbtest"
+	"github.com/mdaltoon10/D-UI/v3/internal/eventbus"
+	"github.com/mdaltoon10/D-UI/v3/internal/web/locale"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/service"
 )
 
@@ -131,10 +139,7 @@ func startFakeSMTPServer(t *testing.T) (string, func() []string) {
 }
 
 func TestSendUsesBareAddressFromNameAddrSmtpFrom(t *testing.T) {
-	if err := database.InitDB(filepath.Join(t.TempDir(), "x-ui.db")); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = database.CloseDB() })
+	dbtest.InitDB(t, filepath.Join(t.TempDir(), "x-ui.db"))
 
 	addr, recordedLines := startFakeSMTPServer(t)
 	host, portStr, err := net.SplitHostPort(addr)
@@ -181,10 +186,7 @@ func TestSendUsesBareAddressFromNameAddrSmtpFrom(t *testing.T) {
 }
 
 func TestConnectionReportsMissingFrom(t *testing.T) {
-	if err := database.InitDB(filepath.Join(t.TempDir(), "x-ui.db")); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = database.CloseDB() })
+	dbtest.InitDB(t, filepath.Join(t.TempDir(), "x-ui.db"))
 
 	settingService := service.SettingService{}
 	mustSet := func(name string, err error) {
@@ -220,5 +222,99 @@ func TestBuildMessageStripsHeaderInjection(t *testing.T) {
 	}
 	if got := msg.Header.Get("X-Evil"); got != "" {
 		t.Errorf("injected X-Evil header leaked: %q", got)
+	}
+}
+
+// Every Message this file emits is rendered by the frontend under a single
+// "pages.settings." prefix, so a key that carries its own resolves to nothing
+// and the alert shows the raw key instead of the classified reason.
+func TestClassifySMTPErrorReturnsUnprefixedKeys(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"auth", errors.New("535 5.7.8 Authentication credentials invalid"), "smtpErrorAuth"},
+		{"starttls", errors.New("534 must issue a STARTTLS command first"), "smtpErrorStarttls"},
+		{"refused", errors.New("dial tcp 127.0.0.1:25: connection refused"), "smtpErrorRefused"},
+		{"timeout", errors.New("i/o timeout"), "smtpErrorTimeout"},
+		{"relay", errors.New("550 relay not permitted"), "smtpErrorRelay"},
+		{"eof", errors.New("unexpected EOF"), "smtpErrorEof"},
+		{"unknown", errors.New("something nobody classified"), "smtpErrorUnknown"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := classifySMTPError(tc.err)
+			if got != tc.want {
+				t.Fatalf("classifySMTPError = %q, want %q", got, tc.want)
+			}
+			if strings.HasPrefix(got, "pages.settings.") {
+				t.Fatalf("key %q carries the prefix the frontend adds, so it resolves to nothing", got)
+			}
+		})
+	}
+}
+
+// A client email is operator text inside an HTML body, so it must stay text.
+// The mail is rendered with the en-US file the panel ships.
+func TestSubscriberMailsTheHeavyClientsOfOneCheck(t *testing.T) {
+	dbtest.InitDB(t, filepath.Join(t.TempDir(), "x-ui.db"))
+	bundle := goi18n.NewBundle(language.MustParse("en-US"))
+	bundle.RegisterUnmarshalFunc("json", json.Unmarshal)
+	if _, err := bundle.LoadMessageFile(filepath.Join("..", "..", "translation", "en-US.json")); err != nil {
+		t.Fatal(err)
+	}
+	orig := locale.SwapBotLocalizer(goi18n.NewLocalizer(bundle, "en-US"))
+	t.Cleanup(func() { locale.SwapBotLocalizer(orig) })
+
+	addr, recordedLines := startFakeSMTPServer(t)
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settingService := service.SettingService{}
+	for name, err := range map[string]error{
+		"enable":     settingService.SetSmtpEnable(true),
+		"events":     settingService.SetSmtpEnabledEvents("client.traffic.high"),
+		"host":       settingService.SetSmtpHost(host),
+		"port":       settingService.SetSmtpPort(port),
+		"from":       settingService.SetSmtpFrom("panel@example.com"),
+		"to":         settingService.SetSmtpTo("admin@example.com"),
+		"encryption": settingService.SetSmtpEncryptionType("none"),
+	} {
+		if err != nil {
+			t.Fatalf("set %s: %v", name, err)
+		}
+	}
+
+	NewSubscriber(settingService, NewEmailService(settingService)).HandleEvent(eventbus.Event{
+		Type:   eventbus.EventClientTrafficHigh,
+		Source: "a<b>",
+		Data: &eventbus.ClientTrafficData{
+			Clients: []eventbus.ClientTrafficUsage{{Email: "a<b>", Bytes: 7 << 30}, {Email: "bob", Bytes: 5<<30 + 512<<20}},
+			More:    3, LimitMB: 5000, Minutes: 30,
+		},
+	})
+
+	lines := recordedLines()
+	var subject string
+	for _, line := range lines {
+		if rest, found := strings.CutPrefix(line, "Subject: "); found {
+			if subject, err = new(mime.WordDecoder).DecodeHeader(rest); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if want := " Client traffic over 5000 MB within 30 minutes"; !strings.HasSuffix(subject, want) {
+		t.Errorf("subject = %q, want it to end with %q", subject, want)
+	}
+	const body = `<p><b>Status:</b> <span style="color:orange">HIGH</span></p>` +
+		`<p><b>a&lt;b&gt;:</b> 7.00GB</p><p><b>bob:</b> 5.50GB</p><p>…and 3 more</p>`
+	if !slices.Contains(lines, body) {
+		t.Errorf("mail body has no line %q\ngot:\n%s", body, strings.Join(lines, "\n"))
 	}
 }

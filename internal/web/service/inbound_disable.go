@@ -1,11 +1,10 @@
 package service
 
 import (
-	"context"
 	"encoding/json"
-	"fmt"
+	"maps"
 	"slices"
-	"strings"
+	"strconv"
 	"time"
 
 	"github.com/mdaltoon10/D-UI/v3/internal/database"
@@ -16,30 +15,17 @@ import (
 	"gorm.io/gorm"
 )
 
-func (s *InboundService) disableInvalidInbounds(tx *gorm.DB) (bool, int64, error) {
+func (s *InboundService) disableInvalidInbounds(tx *gorm.DB, mutationBatch *trafficMutationBatch) (bool, int64, error) {
 	now := time.Now().Unix() * 1000
-	needRestart := false
-
-	if process := XrayProcess(); process != nil {
-		var tags []string
-		err := tx.Table("inbounds").
-			Select("inbounds.tag").
-			Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ? and node_id IS NULL", now, true).
-			Scan(&tags).Error
-		if err != nil {
-			return false, 0, err
-		}
-		_ = s.xrayApi.Init(process.GetAPIPort())
-		for _, tag := range tags {
-			err1 := s.xrayApi.DelInbound(tag)
-			if err1 == nil {
-				logger.Debug("Inbound disabled by api:", tag)
-			} else {
-				logger.Debug("Error in disabling inbound by api:", err1)
-				needRestart = true
-			}
-		}
-		s.xrayApi.Close()
+	var inbounds []model.Inbound
+	if err := tx.Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ? and node_id IS NULL", now, true).
+		Find(&inbounds).Error; err != nil {
+		return false, 0, err
+	}
+	for i := range inbounds {
+		mutationBatch.localPlans = append(mutationBatch.localPlans, trafficLocalApplyPlan{
+			action: trafficDisableInbound, inbound: inbounds[i],
+		})
 	}
 
 	result := tx.Model(model.Inbound{}).
@@ -47,20 +33,44 @@ func (s *InboundService) disableInvalidInbounds(tx *gorm.DB) (bool, int64, error
 		Update("enable", false)
 	err := result.Error
 	count := result.RowsAffected
-	return needRestart, count, err
+	return false, count, err
+}
+
+// quotaDisabledInboundCond matches local inbounds their own cap switched off (args: enable, nowMs);
+// expired or hand-disabled ones never match, so a reset cannot bring them back.
+const quotaDisabledInboundCond = `enable = ? AND node_id IS NULL AND total > 0 AND up + down >= total AND (expiry_time <= 0 OR expiry_time > ?)`
+
+// quotaDisabledInboundIDs lists the inbounds a traffic cap switched off.
+func quotaDisabledInboundIDs(db *gorm.DB, nowMs int64) ([]int, error) {
+	var ids []int
+	err := db.Model(model.Inbound{}).
+		Where("user_id > ?", 0).
+		Where(quotaDisabledInboundCond, false, nowMs).
+		Pluck("id", &ids).Error
+	return ids, err
+}
+
+// quotaDisabledInbound reports whether a traffic cap switched this inbound off.
+func quotaDisabledInbound(db *gorm.DB, id int, nowMs int64) (bool, error) {
+	var count int64
+	err := db.Model(model.Inbound{}).
+		Where("id = ?", id).
+		Where(quotaDisabledInboundCond, false, nowMs).
+		Count(&count).Error
+	return count > 0, err
 }
 
 const globalTrafficFreshWindow = 24 * time.Hour
 
-func globalTrafficFreshSince() int64 {
-	return time.Now().Add(-globalTrafficFreshWindow).UnixMilli()
+func globalTrafficFreshSince(now time.Time) int64 {
+	return now.Add(-globalTrafficFreshWindow).UnixMilli()
 }
 
 // depletedClientsCond matches clients that exhausted their quota or expired.
 // Besides the local counters it also trips on the cross-panel usage a master
 // pushed into client_global_traffics — that's what lets a node cut a client
-// whose combined usage exceeds the quota even though the local share doesn't
-// (placeholders: now).
+// whose combined usage exceeds the quota even though the local share doesn't.
+// Only rows a master refreshed recently count (placeholders: now, freshSince).
 const depletedClientsCond = `((total > 0 AND up + down >= total)
 	OR (expiry_time > 0 AND expiry_time <= ?)
 	OR (total > 0 AND EXISTS (
@@ -70,45 +80,49 @@ const depletedClientsCond = `((total > 0 AND up + down >= total)
 			AND g.up + g.down >= client_traffics.total
 	)))`
 
-// depletedClientsCondLocal is depletedClientsCond without the cross-panel
-// client_global_traffics check. The EXISTS branch is a correlated subquery that
-// turns every traffic poll into a full client_traffics scan; on a panel no
-// master pushes to (the common case) client_global_traffics is empty, so the
-// branch can never match and is pure CPU cost (#5392).
+// depletedClientsScanCond is depletedClientsCond for the scan of every enabled client:
+// one set of over-quota ids, not a lookup per row; masters are never summed (#7008).
+const depletedClientsScanCond = `((total > 0 AND up + down >= total)
+	OR (expiry_time > 0 AND expiry_time <= ?)
+	OR id IN (
+		SELECT c.id FROM client_traffics c
+		JOIN client_global_traffics g ON g.email = c.email
+		WHERE c.total > 0 AND g.updated_at >= ? AND g.up + g.down >= c.total
+	))`
+
+// depletedClientsCondLocal drops the client_global_traffics check, which cannot match
+// on a panel no master pushes to (the common case, #5392). Placeholders: now.
 const depletedClientsCondLocal = `((total > 0 AND up + down >= total)
 	OR (expiry_time > 0 AND expiry_time <= ?))`
 
-// depletedCond returns the predicate matching depleted clients together with
-// the arguments it binds. The local-only variant is used unless this panel
-// holds a global-traffic row a master still refreshes, in which case the
-// cross-panel EXISTS check is needed to enforce combined quota.
+// depletedCond includes cross-panel quota usage only while a master's row is fresh.
+// Without fresh global rows, the local-only predicate skips global lookups.
 func depletedCond(tx *gorm.DB) (string, []any) {
-	now := time.Now().UnixMilli()
-	freshSince := globalTrafficFreshSince()
-	var probe int64
-	err := tx.Model(&model.ClientGlobalTraffic{}).
-		Where("updated_at >= ?", freshSince).
-		Limit(1).Count(&probe).Error
-	if err == nil && probe > 0 {
-		return depletedClientsCond, []any{now, freshSince}
-	}
-	return depletedClientsCondLocal, []any{now}
+	return depletedCondWithGlobal(tx, depletedClientsCond)
 }
 
-func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error) {
-	now := time.Now().Unix() * 1000
-	needRestart := false
-	cond, condArgs := depletedCond(tx)
+func depletedCondWithGlobal(tx *gorm.DB, globalCond string) (string, []any) {
+	now := tx.NowFunc()
+	freshSince := globalTrafficFreshSince(now)
+	if hasFreshGlobalTraffic(tx, freshSince) {
+		return globalCond, []any{now.UnixMilli(), freshSince}
+	}
+	return depletedClientsCondLocal, []any{now.UnixMilli()}
+}
+
+func (s *InboundService) disableInvalidClients(tx *gorm.DB, mutationBatch *trafficMutationBatch) (bool, int64, map[int][]string, error) {
+	now := time.Now().UnixMilli()
+	cond, condArgs := depletedCondWithGlobal(tx, depletedClientsScanCond)
 
 	var depletedRows []xray.ClientTraffic
 	err := tx.Model(xray.ClientTraffic{}).
 		Where(cond+" AND enable = ?", append(condArgs, true)...).
 		Find(&depletedRows).Error
 	if err != nil {
-		return false, 0, err
+		return false, 0, nil, err
 	}
 	if len(depletedRows) == 0 {
-		return false, 0, nil
+		return false, 0, nil, nil
 	}
 
 	depletedEmails := make([]string, 0, len(depletedRows))
@@ -119,64 +133,10 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error)
 		depletedEmails = append(depletedEmails, depletedRows[i].Email)
 	}
 
-	type target struct {
-		InboundID int  `gorm:"column:inbound_id"`
-		NodeID    *int `gorm:"column:node_id"`
-		Tag       string
-		Email     string
+	nodeEmails, err := s.switchOffOnInbounds(tx, depletedEmails, mutationBatch)
+	if err != nil {
+		return false, 0, nil, err
 	}
-	var targets []target
-	if len(depletedEmails) > 0 {
-		err = tx.Raw(`
-			SELECT inbounds.id AS inbound_id, inbounds.node_id AS node_id,
-			       inbounds.tag AS tag, clients.email AS email
-			FROM clients
-			JOIN client_inbounds ON client_inbounds.client_id = clients.id
-			JOIN inbounds        ON inbounds.id = client_inbounds.inbound_id
-			WHERE clients.email IN ?
-		`, depletedEmails).Scan(&targets).Error
-		if err != nil {
-			return false, 0, err
-		}
-	}
-
-	var localTargets []target
-	localByInbound := make(map[int]map[string]struct{})
-	remoteByInbound := make(map[int][]target)
-	for _, t := range targets {
-		if t.NodeID == nil {
-			localTargets = append(localTargets, t)
-			if localByInbound[t.InboundID] == nil {
-				localByInbound[t.InboundID] = make(map[string]struct{})
-			}
-			localByInbound[t.InboundID][t.Email] = struct{}{}
-		} else {
-			remoteByInbound[t.InboundID] = append(remoteByInbound[t.InboundID], t)
-		}
-	}
-
-	if process := XrayProcess(); process != nil && len(localTargets) > 0 {
-		_ = s.xrayApi.Init(process.GetAPIPort())
-		for _, t := range localTargets {
-			err1 := s.xrayApi.RemoveUser(t.Tag, t.Email)
-			if err1 == nil {
-				logger.Debug("Client disabled by api:", t.Email)
-			} else if strings.Contains(err1.Error(), fmt.Sprintf("User %s not found.", t.Email)) {
-				logger.Debug("User is already disabled. Nothing to do more...")
-			} else {
-				logger.Debug("Error in disabling client by api:", err1)
-				needRestart = true
-			}
-		}
-		s.xrayApi.Close()
-	}
-
-	for inboundID, emails := range localByInbound {
-		if _, _, mErr := s.markClientsDisabledInSettings(tx, inboundID, emails); mErr != nil {
-			logger.Warning("disableInvalidClients: settings.JSON sync failed for inbound", inboundID, ":", mErr)
-		}
-	}
-
 	// Flip the rows already collected above by primary key instead of
 	// re-evaluating the depleted predicate, which was a second full scan of
 	// client_traffics on every poll. Sorted ids keep the lock order stable.
@@ -191,387 +151,104 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error)
 			Where("id IN ? AND enable = ?", batch, true).
 			Update("enable", false)
 		if result.Error != nil {
-			return needRestart, count, result.Error
+			return false, count, nil, result.Error
 		}
 		count += result.RowsAffected
 	}
+	if err := switchOffClientRecords(tx, depletedEmails, now); err != nil {
+		return false, count, nil, err
+	}
+	return false, count, nodeEmails, nil
+}
 
-	if len(depletedEmails) > 0 {
+func switchOffClientRecords(tx *gorm.DB, emails []string, now int64) error {
+	for _, batch := range chunkStrings(emails, sqlInChunk) {
 		if err := tx.Model(&model.ClientRecord{}).
-			Where("email IN ?", depletedEmails).
+			Where("email IN ?", batch).
 			Updates(map[string]any{"enable": false, "updated_at": now}).Error; err != nil {
-			logger.Warning("disableInvalidClients update clients.enable:", err)
+			return err
 		}
 	}
+	return nil
+}
 
-	for inboundID, group := range remoteByInbound {
+// switchOffOnInbounds disables cut-off clients in every inbound they are attached to and plans the same
+// for the local core and the nodes. It returns, per node, the clients whose live sessions remain.
+func (s *InboundService) switchOffOnInbounds(tx *gorm.DB, emails []string, mutationBatch *trafficMutationBatch) (map[int][]string, error) {
+	type target struct {
+		InboundID int  `gorm:"column:inbound_id"`
+		NodeID    *int `gorm:"column:node_id"`
+		Tag       string
+		Email     string
+	}
+	var targets []target
+	// Chunked like every other statement here: a node alone can report more depleted
+	// clients than SQLite binds variables, which would stop the whole tick.
+	for _, batch := range chunkStrings(emails, sqlInChunk) {
+		var found []target
+		err := tx.Raw(`
+			SELECT inbounds.id AS inbound_id, inbounds.node_id AS node_id,
+			       inbounds.tag AS tag, clients.email AS email
+			FROM clients
+			JOIN client_inbounds ON client_inbounds.client_id = clients.id
+			JOIN inbounds        ON inbounds.id = client_inbounds.inbound_id
+			WHERE clients.email IN ?
+		`, batch).Scan(&found).Error
+		if err != nil {
+			return nil, err
+		}
+		targets = append(targets, found...)
+	}
+
+	byInbound := make(map[int][]target)
+	for _, t := range targets {
+		byInbound[t.InboundID] = append(byInbound[t.InboundID], t)
+	}
+
+	disabledNodeEmails := make(map[int]map[string]struct{})
+	for inboundID, group := range byInbound {
 		emails := make(map[string]struct{}, len(group))
 		for _, t := range group {
 			emails[t.Email] = struct{}{}
 		}
-		if pushErr := s.disableRemoteClients(tx, inboundID, emails); pushErr != nil {
-			logger.Warning("disableInvalidClients: push to remote failed for inbound", inboundID, ":", pushErr)
-			needRestart = true
+		oldInbound, inbound, mErr := s.markClientsDisabledInSettings(tx, inboundID, emails)
+		if mErr != nil {
+			return nil, mErr
 		}
-	}
-
-	return needRestart, count, nil
-}
-
-func (s *InboundService) DisableInvalidResellers(tx *gorm.DB) (bool, int64, error) {
-	now := time.Now().Unix() * 1000
-	var admins []model.ResellerAdmin
-	if err := tx.Where("enable = ?", true).Find(&admins).Error; err != nil {
-		return false, 0, err
-	}
-
-	var disabledCount int64
-	needRestart := false
-
-	for _, admin := range admins {
-		trafficUsed := admin.DeletedTrafficBytes
-		type trafficRow struct {
-			Up   int64
-			Down int64
-		}
-		var trafficRows []trafficRow
-		tx.Table("client_traffics").
-			Select("client_traffics.up, client_traffics.down").
-			Joins("JOIN clients ON clients.email = client_traffics.email").
-			Where("clients.created_by = ?", admin.Username).
-			Scan(&trafficRows)
-		for _, r := range trafficRows {
-			trafficUsed += r.Up + r.Down
-		}
-
-		limitBytes := admin.VolumeGB * 1024 * 1024 * 1024
-
-		isExpired := admin.ExpiryTime > 0 && admin.ExpiryTime <= now
-		isDepleted := admin.VolumeGB > 0 && trafficUsed >= limitBytes
-
-		if isExpired || isDepleted {
-			// Disable admin
-			if err := tx.Model(&model.ResellerAdmin{}).Where("id = ?", admin.Id).Update("enable", false).Error; err != nil {
-				logger.Warning("Failed to disable reseller:", admin.Username, err)
-				continue
-			}
-			disabledCount++
-
-			// Disable all clients of this admin
-			nr, _, err := s.DisableClientsByCreator(tx, admin.Username)
-			if err != nil {
-				logger.Warning("Failed to disable clients for reseller:", admin.Username, err)
-			}
-			if nr {
-				needRestart = true
-			}
-		}
-	}
-	return needRestart, disabledCount, nil
-}
-
-func (s *InboundService) DisableClientsByCreator(tx *gorm.DB, username string) (bool, int64, error) {
-	if tx == nil {
-		tx = database.GetDB()
-	}
-	var records []model.ClientRecord
-	if err := tx.Where("created_by = ? AND enable = ?", username, true).Find(&records).Error; err != nil {
-		return false, 0, err
-	}
-	if len(records) == 0 {
-		return false, 0, nil
-	}
-
-	emails := make([]string, 0, len(records))
-	for i := range records {
-		emails = append(emails, records[i].Email)
-	}
-
-	return s.DisableClientsByEmails(tx, emails)
-}
-
-func (s *InboundService) DisableClientsByEmails(tx *gorm.DB, emails []string) (bool, int64, error) {
-	now := time.Now().Unix() * 1000
-	needRestart := false
-
-	type target struct {
-		InboundID int  `gorm:"column:inbound_id"`
-		NodeID    *int `gorm:"column:node_id"`
-		Tag       string
-		Email     string
-	}
-	var targets []target
-	err := tx.Raw(`
-		SELECT inbounds.id AS inbound_id, inbounds.node_id AS node_id,
-			   inbounds.tag AS tag, clients.email AS email
-		FROM clients
-		JOIN client_inbounds ON client_inbounds.client_id = clients.id
-		JOIN inbounds        ON inbounds.id = client_inbounds.inbound_id
-		WHERE clients.email IN ?
-	`, emails).Scan(&targets).Error
-	if err != nil {
-		return false, 0, err
-	}
-
-	var localTargets []target
-	localByInbound := make(map[int]map[string]struct{})
-	remoteByInbound := make(map[int][]target)
-	for _, t := range targets {
-		if t.NodeID == nil {
-			localTargets = append(localTargets, t)
-			if localByInbound[t.InboundID] == nil {
-				localByInbound[t.InboundID] = make(map[string]struct{})
-			}
-			localByInbound[t.InboundID][t.Email] = struct{}{}
-		} else {
-			remoteByInbound[t.InboundID] = append(remoteByInbound[t.InboundID], t)
-		}
-	}
-
-	if process := XrayProcess(); process != nil && len(localTargets) > 0 {
-		_ = s.xrayApi.Init(process.GetAPIPort())
-		for _, t := range localTargets {
-			err1 := s.xrayApi.RemoveUser(t.Tag, t.Email)
-			if err1 == nil {
-				logger.Debug("Client disabled by reseller check:", t.Email)
-			} else if strings.Contains(err1.Error(), fmt.Sprintf("User %s not found.", t.Email)) {
-				logger.Debug("User is already disabled. Nothing to do more...")
-			} else {
-				logger.Debug("Error in disabling client by reseller check:", err1)
-				needRestart = true
-			}
-		}
-		s.xrayApi.Close()
-	}
-
-	for inboundID, emailSet := range localByInbound {
-		if _, _, mErr := s.markClientsDisabledInSettings(tx, inboundID, emailSet); mErr != nil {
-			logger.Warning("DisableClientsByEmails: settings.JSON sync failed for inbound", inboundID, ":", mErr)
-		}
-	}
-
-	var count int64
-	for _, batch := range chunkStrings(emails, sqlInChunk) {
-		result := tx.Model(xray.ClientTraffic{}).
-			Where("email IN ? AND enable = ?", batch, true).
-			Update("enable", false)
-		if result.Error != nil {
-			return needRestart, count, result.Error
-		}
-		count += result.RowsAffected
-
-		if err := tx.Model(&model.ClientRecord{}).
-			Where("email IN ?", batch).
-			Updates(map[string]any{"enable": false, "updated_at": now}).Error; err != nil {
-			logger.Warning("disableClientsByEmails update clients.enable:", err)
-		}
-	}
-
-	for inboundID, group := range remoteByInbound {
-		emailSet := make(map[string]struct{}, len(group))
-		for _, t := range group {
-			emailSet[t.Email] = struct{}{}
-		}
-		if pushErr := s.disableRemoteClients(tx, inboundID, emailSet); pushErr != nil {
-			logger.Warning("DisableClientsByEmails: push to remote failed for inbound", inboundID, ":", pushErr)
-			needRestart = true
-		}
-	}
-
-	return needRestart, count, nil
-}
-
-func (s *InboundService) EnableClientsByCreator(tx *gorm.DB, username string) (bool, int64, error) {
-	if tx == nil {
-		tx = database.GetDB()
-	}
-	var records []model.ClientRecord
-	if err := tx.Where("created_by = ? AND enable = ?", username, false).Find(&records).Error; err != nil {
-		return false, 0, err
-	}
-	if len(records) == 0 {
-		return false, 0, nil
-	}
-
-	emails := make([]string, 0, len(records))
-	for i := range records {
-		emails = append(emails, records[i].Email)
-	}
-
-	return s.EnableClientsByEmails(tx, emails)
-}
-
-func (s *InboundService) EnableClientsByEmails(tx *gorm.DB, emails []string) (bool, int64, error) {
-	now := time.Now().Unix() * 1000
-	needRestart := false
-
-	type target struct {
-		InboundID int  `gorm:"column:inbound_id"`
-		NodeID    *int `gorm:"column:node_id"`
-		Tag       string
-		Email     string
-	}
-	var targets []target
-	err := tx.Raw(`
-		SELECT inbounds.id AS inbound_id, inbounds.node_id AS node_id,
-			   inbounds.tag AS tag, clients.email AS email
-		FROM clients
-		JOIN client_inbounds ON client_inbounds.client_id = clients.id
-		JOIN inbounds        ON inbounds.id = client_inbounds.inbound_id
-		WHERE clients.email IN ?
-	`, emails).Scan(&targets).Error
-	if err != nil {
-		return false, 0, err
-	}
-
-	var localTargets []target
-	localByInbound := make(map[int]map[string]struct{})
-	remoteByInbound := make(map[int][]target)
-	for _, t := range targets {
-		if t.NodeID == nil {
-			localTargets = append(localTargets, t)
-			if localByInbound[t.InboundID] == nil {
-				localByInbound[t.InboundID] = make(map[string]struct{})
-			}
-			localByInbound[t.InboundID][t.Email] = struct{}{}
-		} else {
-			remoteByInbound[t.InboundID] = append(remoteByInbound[t.InboundID], t)
-		}
-	}
-
-	if process := XrayProcess(); process != nil && len(localTargets) > 0 {
-		_ = s.xrayApi.Init(process.GetAPIPort())
-		for _, t := range localTargets {
-			// To re-enable a client, we need its full data to call AddUser.
-			// Getting it one by one is slow, but simpler for now.
-			if ct, client, e := s.GetClientByEmail(t.Email); e == nil && ct != nil && client != nil {
-				inbound, _ := s.GetInbound(t.InboundID)
-				if inbound != nil {
-					cipher := ""
-					if string(inbound.Protocol) == "shadowsocks" {
-						var settings map[string]any
-						_ = json.Unmarshal([]byte(inbound.Settings), &settings)
-						cipher, _ = settings["method"].(string)
-					}
-					err1 := s.xrayApi.AddUser(string(inbound.Protocol), t.Tag, map[string]any{
-						"email":    client.Email,
-						"id":       client.ID,
-						"auth":     client.Auth,
-						"security": client.Security,
-						"flow":     client.Flow,
-						"password": client.Password,
-						"cipher":   cipher,
-					})
-					if err1 == nil {
-						logger.Debug("Client enabled by reseller re-enable:", t.Email)
-					} else {
-						logger.Debug("Error in enabling client by reseller re-enable:", err1)
-						needRestart = true
-					}
+		if inbound.NodeID != nil {
+			mutationBatch.remotePlans = append(mutationBatch.remotePlans, trafficInboundUpdatePlan{
+				oldInbound: *oldInbound, newInbound: *inbound,
+			})
+			mutationBatch.addNode(*inbound.NodeID)
+			if removalLeavesXraySessions(oldInbound) {
+				set := disabledNodeEmails[*inbound.NodeID]
+				if set == nil {
+					set = make(map[string]struct{}, len(emails))
+					disabledNodeEmails[*inbound.NodeID] = set
+				}
+				for email := range emails {
+					set[email] = struct{}{}
 				}
 			}
-		}
-		s.xrayApi.Close()
-	}
-
-	for inboundID, emailSet := range localByInbound {
-		if _, _, mErr := s.markClientsEnabledInSettings(tx, inboundID, emailSet); mErr != nil {
-			logger.Warning("EnableClientsByEmails: settings.JSON sync failed for inbound", inboundID, ":", mErr)
-		}
-	}
-
-	var count int64
-	for _, batch := range chunkStrings(emails, sqlInChunk) {
-		result := tx.Model(xray.ClientTraffic{}).
-			Where("email IN ? AND enable = ?", batch, false).
-			Update("enable", true)
-		if result.Error != nil {
-			return needRestart, count, result.Error
-		}
-		count += result.RowsAffected
-
-		if err := tx.Model(&model.ClientRecord{}).
-			Where("email IN ?", batch).
-			Updates(map[string]any{"enable": true, "updated_at": now}).Error; err != nil {
-			logger.Warning("enableClientsByEmails update clients.enable:", err)
-		}
-	}
-
-	for inboundID, group := range remoteByInbound {
-		emailSet := make(map[string]struct{}, len(group))
-		for _, t := range group {
-			emailSet[t.Email] = struct{}{}
-		}
-		if pushErr := s.EnableRemoteClients(tx, inboundID, emailSet); pushErr != nil {
-			logger.Warning("EnableClientsByEmails: push to remote failed for inbound", inboundID, ":", pushErr)
-			needRestart = true
-		}
-	}
-
-	return needRestart, count, nil
-}
-
-func (s *InboundService) markClientsEnabledInSettings(tx *gorm.DB, inboundID int, emails map[string]struct{}) (oldIb, newIb *model.Inbound, err error) {
-	var ib model.Inbound
-	if err := tx.Model(&model.Inbound{}).Where("id = ?", inboundID).First(&ib).Error; err != nil {
-		return nil, nil, err
-	}
-	snapshot := ib
-
-	settings := map[string]any{}
-	if err := json.Unmarshal([]byte(ib.Settings), &settings); err != nil {
-		return nil, nil, err
-	}
-	clients, _ := settings["clients"].([]any)
-	now := time.Now().Unix() * 1000
-	mutated := false
-	for i := range clients {
-		entry, ok := clients[i].(map[string]any)
-		if !ok {
 			continue
 		}
-		email, _ := entry["email"].(string)
-		if _, hit := emails[email]; !hit {
-			continue
+		for email := range emails {
+			mutationBatch.localPlans = append(mutationBatch.localPlans, trafficLocalApplyPlan{
+				action: trafficRemoveUser, inbound: *inbound, email: email,
+			})
 		}
-		if cur, _ := entry["enable"].(bool); cur {
-			continue
-		}
-		entry["enable"] = true
-		entry["updated_at"] = now
-		clients[i] = entry
-		mutated = true
-	}
-	if !mutated {
-		return &snapshot, &ib, nil
-	}
-	settings["clients"] = clients
-	bs, marshalErr := json.MarshalIndent(settings, "", "  ")
-	if marshalErr != nil {
-		return nil, nil, marshalErr
-	}
-	ib.Settings = string(bs)
-	if err := tx.Model(&model.Inbound{}).Where("id = ?", inboundID).
-		Update("settings", ib.Settings).Error; err != nil {
-		return nil, nil, err
-	}
-	return &snapshot, &ib, nil
-}
-
-func (s *InboundService) EnableRemoteClients(tx *gorm.DB, inboundID int, emails map[string]struct{}) error {
-	oldSnapshot, ib, err := s.markClientsEnabledInSettings(tx, inboundID, emails)
-	if err != nil {
-		return err
 	}
 
-	rt, err := s.runtimeFor(ib)
-	if err != nil {
-		return err
+	nodeEmails := make(map[int][]string, len(disabledNodeEmails))
+	for nodeID, set := range disabledNodeEmails {
+		list := make([]string, 0, len(set))
+		for email := range set {
+			list = append(list, email)
+		}
+		slices.Sort(list)
+		nodeEmails[nodeID] = list
 	}
-	if err := rt.UpdateInbound(context.Background(), oldSnapshot, ib); err != nil {
-		return err
-	}
-	return nil
+	return nodeEmails, nil
 }
 
 // markClientsDisabledInSettings flips client.enable=false in the inbound's
@@ -584,9 +261,68 @@ func (s *InboundService) markClientsDisabledInSettings(tx *gorm.DB, inboundID in
 	}
 	snapshot := ib
 
+	// A blob that does not parse (a node can send one) leaves the settings as they are: the
+	// stats and client rows still disable the client, and one inbound must not stop the tick.
+	members, entries, ok := splitSettingsClients(ib.Settings)
+	if !ok {
+		logger.Warningf("disable clients: inbound %d settings do not parse; leaving them unchanged", inboundID)
+		return &snapshot, &ib, nil
+	}
+	now := time.Now().Unix() * 1000
+	mutated := false
+	for i, entry := range entries {
+		c, ok := readSettingsClient(entry)
+		if !ok {
+			continue
+		}
+		if _, hit := emails[c.Email]; !hit {
+			continue
+		}
+		var enabled bool
+		if json.Unmarshal(c.Enable, &enabled) != nil || !enabled {
+			continue
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(entry, &fields) != nil {
+			continue
+		}
+		fields["enable"] = json.RawMessage("false")
+		fields["updated_at"] = json.RawMessage(strconv.FormatInt(now, 10))
+		rewritten, err := json.Marshal(fields)
+		if err != nil {
+			continue
+		}
+		entries[i] = rewritten
+		mutated = true
+	}
+	if !mutated {
+		return &snapshot, &ib, nil
+	}
+	joined, ok := joinSettingsClients(ib.Settings, members, entries)
+	if !ok {
+		return &snapshot, &ib, nil
+	}
+	ib.Settings = joined
+	if err := tx.Model(&model.Inbound{}).Where("id = ?", inboundID).
+		Update("settings", ib.Settings).Error; err != nil {
+		return nil, nil, err
+	}
+	// A just-disabled client must leave subscriptions within this tick.
+	InvalidateSubData()
+	return &snapshot, &ib, nil
+}
+
+// markClientEnabledInSettings is the re-enable twin of
+// markClientsDisabledInSettings: flip one email's stored entry back on.
+func (s *InboundService) markClientEnabledInSettings(tx *gorm.DB, inboundID int, email string) error {
+	var ib model.Inbound
+	if err := tx.Model(&model.Inbound{}).Select("settings").Where("id = ?", inboundID).
+		First(&ib).Error; err != nil {
+		return err
+	}
 	settings := map[string]any{}
 	if err := json.Unmarshal([]byte(ib.Settings), &settings); err != nil {
-		return nil, nil, err
+		return err
 	}
 	clients, _ := settings["clients"].([]any)
 	now := time.Now().Unix() * 1000
@@ -596,50 +332,125 @@ func (s *InboundService) markClientsDisabledInSettings(tx *gorm.DB, inboundID in
 		if !ok {
 			continue
 		}
-		email, _ := entry["email"].(string)
-		if _, hit := emails[email]; !hit {
+		if e, _ := entry["email"].(string); e != email {
 			continue
 		}
-		if cur, _ := entry["enable"].(bool); !cur {
+		if cur, _ := entry["enable"].(bool); cur {
 			continue
 		}
-		entry["enable"] = false
+		entry["enable"] = true
 		entry["updated_at"] = now
 		clients[i] = entry
 		mutated = true
 	}
 	if !mutated {
-		return &snapshot, &ib, nil
+		return nil
 	}
 	settings["clients"] = clients
-	bs, marshalErr := json.MarshalIndent(settings, "", "  ")
-	if marshalErr != nil {
-		return nil, nil, marshalErr
+	bs, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return err
 	}
-	ib.Settings = string(bs)
-	if err := tx.Model(&model.Inbound{}).Where("id = ?", inboundID).
-		Update("settings", ib.Settings).Error; err != nil {
-		return nil, nil, err
-	}
-	return &snapshot, &ib, nil
+	return tx.Model(&model.Inbound{}).Where("id = ?", inboundID).
+		Update("settings", string(bs)).Error
 }
 
-// disableRemoteClients flips the clients off in the inbound's stored settings
-// and pushes the updated inbound to its node, which applies it to its own
-// running Xray. That push is the whole reconcile — restarting the node's Xray
-// afterwards would drop every live connection on the node for nothing (#5740).
-func (s *InboundService) disableRemoteClients(tx *gorm.DB, inboundID int, emails map[string]struct{}) error {
-	oldSnapshot, ib, err := s.markClientsDisabledInSettings(tx, inboundID, emails)
-	if err != nil {
-		return err
+// trafficDisabledEmails reports which emails have a switched-off stats row. The
+// table is email-keyed and its inbound_id goes stale, so never filter on it.
+func trafficDisabledEmails(db *gorm.DB, emails []string) (map[string]struct{}, error) {
+	disabled := make(map[string]struct{})
+	for _, batch := range chunkStrings(uniqueNonEmptyStrings(emails), sqlInChunk) {
+		var page []string
+		if err := db.Model(xray.ClientTraffic{}).
+			Where("email IN ? AND enable = ?", batch, false).
+			Pluck("email", &page).Error; err != nil {
+			return nil, err
+		}
+		for _, e := range page {
+			disabled[e] = struct{}{}
+		}
 	}
+	return disabled, nil
+}
 
-	rt, err := s.runtimeFor(ib)
-	if err != nil {
-		return err
+// DepletedClientEmails reports which emails disableInvalidClients keeps off (quota
+// spent or expiry passed), so an unattended enable does not hand them back.
+func (s *InboundService) DepletedClientEmails(emails []string) (map[string]struct{}, error) {
+	db := database.GetDB()
+	cond, condArgs := depletedCond(db)
+	depleted := make(map[string]struct{})
+	for _, batch := range chunkStrings(uniqueNonEmptyStrings(emails), sqlInChunk) {
+		var page []string
+		if err := db.Model(xray.ClientTraffic{}).
+			Where(cond+" AND email IN ?", append(append([]any{}, condArgs...), batch)...).
+			Pluck("email", &page).Error; err != nil {
+			return nil, err
+		}
+		for _, e := range page {
+			depleted[e] = struct{}{}
+		}
 	}
-	if err := rt.UpdateInbound(context.Background(), oldSnapshot, ib); err != nil {
-		return err
+	return depleted, nil
+}
+
+// overlayNodeUsage raises rows, in place, to what one node hosting the client counted. That node cuts the
+// client off on it, while a master that adopted the node undercounts it (#4917).
+func overlayNodeUsage(tx *gorm.DB, rows []xray.ClientTraffic) error {
+	within := make(map[string]*xray.ClientTraffic, len(rows))
+	for i := range rows {
+		if r := &rows[i]; r.Total > 0 && r.Up+r.Down < r.Total {
+			within[r.Email] = r
+		}
+	}
+	for _, batch := range chunkStrings(slices.Sorted(maps.Keys(within)), sqlInChunk) {
+		var used []model.NodeClientTraffic
+		if err := tx.Table("clients").Select("used.email, used.up, used.down").
+			Joins("JOIN client_inbounds ON client_inbounds.client_id = clients.id").
+			Joins("JOIN inbounds ON inbounds.id = client_inbounds.inbound_id").
+			Joins("JOIN node_client_traffics used ON used.node_id = inbounds.node_id AND used.email = clients.email").
+			Where("clients.email IN ?", batch).
+			// Until a node applies a reset, its counters are those of the time before it.
+			Where("NOT EXISTS (SELECT 1 FROM node_pending_resets owed WHERE owed.node_id = used.node_id AND owed.email = used.email)").
+			Scan(&used).Error; err != nil {
+			return err
+		}
+		for _, u := range used {
+			if r := within[u.Email]; u.Up+u.Down > r.Up+r.Down {
+				r.Up, r.Down = u.Up, u.Down
+			}
+		}
 	}
 	return nil
+}
+
+// lifecycleDisabledEmails picks, out of switched-off stats rows, the ones that
+// disableInvalidClients cleared; an operator's disable clears the flag as well.
+func lifecycleDisabledEmails(tx *gorm.DB, rows []xray.ClientTraffic) (map[string]struct{}, error) {
+	emails := make([]string, 0, len(rows))
+	for i := range rows {
+		emails = append(emails, rows[i].Email)
+	}
+	records, err := clientRecordsByEmail(tx, emails)
+	if err != nil {
+		return nil, err
+	}
+	// Cross-panel usage depletes too (depletedClientsCond); the overlays raise
+	// the counters in place, so callers hand it copies.
+	overlayGlobalTrafficValues(tx, rows)
+	if err := overlayNodeUsage(tx, rows); err != nil {
+		return nil, err
+	}
+	disabled := make(map[string]struct{}, len(rows))
+	for i := range rows {
+		r := &rows[i]
+		depleted := r.Total > 0 && r.Up+r.Down >= r.Total
+		// The job stamps the record once the deadline has passed (whole seconds
+		// is all a stamp pushed to a node keeps); an operator's disable came earlier.
+		record := records[r.Email]
+		expired := record != nil && r.ExpiryTime > 0 && record.UpdatedAt >= r.ExpiryTime/1000*1000
+		if depleted || expired {
+			disabled[r.Email] = struct{}{}
+		}
+	}
+	return disabled, nil
 }

@@ -40,8 +40,10 @@ func ResellerPathMiddleware(mainBasePath string) gin.HandlerFunc {
 		
 		// Reserved segments that are NOT resellers
 		reserved := map[string]bool{
-			"panel": true, "assets": true, "api": true, "login": true, "logout": true, 
+			"panel": true, "assets": true, "api": true, "login": true, "logout": true,
 			"portal": true, "csrf-token": true, "getTwoFactorEnable": true,
+			"ws": true, "sub": true, "sponsors": true, "icons": true,
+			"manifest.webmanifest": true, "pwa-register.js": true, "service-worker.js": true,
 		}
 		if reserved[webPath] {
 			return
@@ -68,8 +70,6 @@ func ResellerPathMiddleware(mainBasePath string) gin.HandlerFunc {
 			c.Set("base_path", resellerBasePath)
 			c.Set("is_reseller", true)
 			c.Set("reseller_web_path", admin.WebPath)
-			c.Set("IMPERSONATE_RESELLER_ID", admin.Id)
-			c.Set("IMPERSONATE_RESELLER_USERNAME", admin.Username)
 		}
 	}
 }

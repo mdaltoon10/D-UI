@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/mdaltoon10/D-UI/v3/internal/database"
+	"github.com/mdaltoon10/D-UI/v3/internal/database/dbtest"
 	"github.com/mdaltoon10/D-UI/v3/internal/database/model"
 )
 
@@ -13,11 +14,8 @@ import (
 // with no non-empty flow anywhere.
 func TestEffectiveFlowsByEmails(t *testing.T) {
 	dbDir := t.TempDir()
-	t.Setenv("DUI_DB_FOLDER", dbDir)
-	if err := database.InitDB(filepath.Join(dbDir, "d-ui.db")); err != nil {
-		t.Fatalf("InitDB: %v", err)
-	}
-	t.Cleanup(func() { _ = database.CloseDB() })
+	t.Setenv("XUI_DB_FOLDER", dbDir)
+	dbtest.InitDB(t, filepath.Join(dbDir, "x-ui.db"))
 	db := database.GetDB()
 
 	const vision = "xtls-rprx-vision"

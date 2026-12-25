@@ -1,7 +1,7 @@
 package common
 
 import (
-	"fmt"
+	"errors"
 	"net/url"
 	"strings"
 )
@@ -16,38 +16,35 @@ func EnsureURLScheme(raw string) string {
 	if trimmed == "" {
 		return ""
 	}
+	// Schemes are case-insensitive (RFC 3986), and phone keyboards often
+	// capitalize the first letter ("Mailto:", "Tel:").
+	lower := strings.ToLower(trimmed)
 	if strings.Contains(trimmed, "://") ||
-		strings.HasPrefix(trimmed, "mailto:") ||
-		strings.HasPrefix(trimmed, "tel:") {
+		strings.HasPrefix(lower, "mailto:") ||
+		strings.HasPrefix(lower, "tel:") {
 		return trimmed
 	}
 	return "https://" + trimmed
 }
 
-// ParseRemoteRoutingURL checks if a raw string is a remote routing URL (https:// or http://).
-// If it is, it returns the trimmed URL, remote=true, and nil error (or parse error if malformed).
-// If it is not a remote URL (e.g. inline YAML/JSON string or empty), it returns raw, remote=false, nil error.
+// ParseRemoteRoutingURL classifies a routing settings value: one single-line
+// absolute HTTPS URL is a remote source (canonicalized); anything else is inline.
 func ParseRemoteRoutingURL(raw string) (string, bool, error) {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	if trimmed == "" || strings.ContainsAny(trimmed, "\r\n") {
 		return "", false, nil
 	}
-	if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
-		u, err := url.Parse(trimmed)
-		if err != nil {
-			return "", true, err
-		}
-		if u.Scheme != "http" && u.Scheme != "https" {
-			return "", false, nil
-		}
-		if u.Host == "" {
-			return "", true, fmt.Errorf("invalid remote routing URL: missing host")
-		}
-		return u.String(), true, nil
+	if !strings.HasPrefix(strings.ToLower(trimmed), "https://") {
+		return "", false, nil
 	}
-	if strings.HasPrefix(trimmed, "http:") || strings.HasPrefix(trimmed, "https:") {
-		_, err := url.Parse(trimmed)
-		return "", true, err
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" || u.Hostname() == "" {
+		return "", true, errors.New("must be an absolute HTTPS URL")
 	}
-	return trimmed, false, nil
+	if u.User != nil {
+		return "", true, errors.New("must not contain URL credentials")
+	}
+	u.Scheme = "https"
+	u.Fragment = ""
+	return u.String(), true, nil
 }

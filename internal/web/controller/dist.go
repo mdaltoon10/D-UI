@@ -73,7 +73,36 @@ func withServerBasePath(spec []byte, basePath string) ([]byte, error) {
 	return json.Marshal(doc)
 }
 
-func serveDistPage(c *gin.Context, name string) {
+func normalizeWebBasePath(basePath string) string {
+	if basePath == "" {
+		return "/"
+	}
+	if !strings.HasPrefix(basePath, "/") {
+		basePath = "/" + basePath
+	}
+	if !strings.HasSuffix(basePath, "/") {
+		basePath += "/"
+	}
+	return basePath
+}
+
+func pwaHeadInjection(basePath, pageName string) []byte {
+	if pageName != "index.html" && pageName != "login.html" {
+		return nil
+	}
+
+	basePath = normalizeWebBasePath(basePath)
+	return []byte(`<link rel="manifest" href="` + htmlpkg.EscapeString(basePath+"manifest.webmanifest") + `"><script data-cfasync="false" defer src="` + htmlpkg.EscapeString(basePath+"pwa-register.js") + `"></script>`)
+}
+
+// marshalJSString encodes s as a JSON string literal with HTML-sensitive characters
+// (<, >, &, U+2028, U+2029) escaped so it cannot break out of an inline <script>.
+func marshalJSString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func serveDistPage(c *gin.Context, status int, name string) {
 	body, err := fs.ReadFile(distFS, "dist/"+name)
 	if err != nil {
 		c.String(http.StatusInternalServerError, "missing embedded page: %s", name)
@@ -85,36 +114,16 @@ func serveDistPage(c *gin.Context, name string) {
 		basePath = "/"
 	}
 
-	// Normalize basePath for injection: should start with / and end with /
-	if !strings.HasPrefix(basePath, "/") {
-		basePath = "/" + basePath
-	}
-	if !strings.HasSuffix(basePath, "/") {
-		basePath += "/"
-	}
-
-	cleanBasePath := basePath
-
-	// Rewrite static asset paths to include the base path
-	if cleanBasePath != "/" {
-		body = bytes.ReplaceAll(body, []byte(`src="/assets/`), []byte(`src="`+cleanBasePath+`assets/`))
-		body = bytes.ReplaceAll(body, []byte(`href="/assets/`), []byte(`href="`+cleanBasePath+`assets/`))
-		body = bytes.ReplaceAll(body, []byte(`src="./assets/`), []byte(`src="`+cleanBasePath+`assets/`))
-		body = bytes.ReplaceAll(body, []byte(`href="./assets/`), []byte(`href="`+cleanBasePath+`assets/`))
-		// Handle link modulepreload and dynamic imports
-		body = bytes.ReplaceAll(body, []byte(`"/assets/`), []byte(`"`+cleanBasePath+`assets/`))
+	basePath = normalizeWebBasePath(basePath)
+	if basePath != "/" {
+		escapedAttrBase := htmlpkg.EscapeString(basePath)
+		body = bytes.ReplaceAll(body, []byte(`src="/assets/`), []byte(`src="`+escapedAttrBase+`assets/`))
+		body = bytes.ReplaceAll(body, []byte(`href="/assets/`), []byte(`href="`+escapedAttrBase+`assets/`))
+		body = bytes.ReplaceAll(body, []byte(`src="./assets/`), []byte(`src="`+escapedAttrBase+`assets/`))
+		body = bytes.ReplaceAll(body, []byte(`href="./assets/`), []byte(`href="`+escapedAttrBase+`assets/`))
+		body = bytes.ReplaceAll(body, []byte(`"/assets/`), []byte(`"`+escapedAttrBase+`assets/`))
 	}
 
-	jsEscape := strings.NewReplacer(
-		`\`, `\\`,
-		`"`, `\"`,
-		"\n", `\n`,
-		"\r", `\r`,
-		"<", `<`,
-		">", `>`,
-		"&", `&`,
-	)
-	escapedBase := jsEscape.Replace(basePath)
 	csrfToken, err := session.EnsureCSRFToken(c)
 	if err != nil {
 		logger.Warning("Unable to mint CSRF token for", name+":", err)
@@ -127,7 +136,7 @@ func serveDistPage(c *gin.Context, name string) {
 	if nonce := c.GetString("csp_nonce"); nonce != "" {
 		nonceAttr = ` nonce="` + htmlpkg.EscapeString(nonce) + `"`
 	}
-	script := `<script` + nonceAttr + `>window.X_UI_BASE_PATH="` + escapedBase + `"`
+	script := `<script data-cfasync="false"` + nonceAttr + `>window.X_UI_BASE_PATH=` + marshalJSString(basePath)
 	isReseller := c.GetBool("is_reseller")
 	if name != "login.html" && session.IsResellerLogin(c) {
 		isReseller = true
@@ -135,17 +144,14 @@ func serveDistPage(c *gin.Context, name string) {
 	if isReseller {
 		script += `;window.X_UI_IS_RESELLER=true`
 		if username := session.GetLoginResellerUsername(c); username != "" {
-			escapedResellerUser := jsEscape.Replace(username)
-			script += `;window.X_UI_RESELLER_USER="` + escapedResellerUser + `"`
+			script += `;window.X_UI_RESELLER_USER=` + marshalJSString(username)
 		} else if impUser := c.GetString("IMPERSONATE_RESELLER_USERNAME"); impUser != "" {
-			escapedResellerUser := jsEscape.Replace(impUser)
-			script += `;window.X_UI_RESELLER_USER="` + escapedResellerUser + `"`
+			script += `;window.X_UI_RESELLER_USER=` + marshalJSString(impUser)
 		}
 		resellerWebPath := c.GetString("reseller_web_path")
 		if resellerWebPath == "" {
 			if resellerId := session.GetLoginReseller(c); resellerId != "" {
-				db := database.GetDB()
-				if db != nil {
+				if db := database.GetDB(); db != nil {
 					var admin model.ResellerAdmin
 					if err := db.Where("id = ?", resellerId).First(&admin).Error; err == nil {
 						resellerWebPath = admin.WebPath
@@ -154,19 +160,18 @@ func serveDistPage(c *gin.Context, name string) {
 			}
 		}
 		if resellerWebPath != "" {
-			escapedResellerPath := jsEscape.Replace(resellerWebPath)
-			script += `;window.X_UI_RESELLER_WEB_PATH="` + escapedResellerPath + `"`
+			script += `;window.X_UI_RESELLER_WEB_PATH=` + marshalJSString(resellerWebPath)
 		}
 	}
 	if name != "login.html" {
-		escapedVer := jsEscape.Replace(config.GetPanelVersion())
-		script += `;window.X_UI_CUR_VER="` + escapedVer + `"`
-		script += `;window.X_UI_DB_TYPE="` + config.GetDBKind() + `"`
+		script += `;window.X_UI_CUR_VER=` + marshalJSString(config.GetPanelVersion())
+		script += `;window.X_UI_DB_TYPE=` + marshalJSString(config.GetDBKind())
 	}
 	script += `;</script>`
 	inject := []byte(script)
 	inject = append(inject, csrfMeta...)
 	inject = append(inject, basePathMeta...)
+	inject = append(inject, pwaHeadInjection(basePath, name)...)
 	inject = append(inject, []byte(`</head>`)...)
 	out := bytes.Replace(body, []byte("</head>"), inject, 1)
 
@@ -174,9 +179,5 @@ func serveDistPage(c *gin.Context, name string) {
 	c.Header("Pragma", "no-cache")
 	c.Header("Expires", "0")
 	c.Header("Last-Modified", distPageBuildTime.UTC().Format(http.TimeFormat))
-	c.Data(http.StatusOK, "text/html; charset=utf-8", out)
-}
-
-func serveDistAsset(c *gin.Context, name string) {
-	c.FileFromFS("dist/"+strings.TrimPrefix(name, "/"), http.FS(distFS))
+	c.Data(status, "text/html; charset=utf-8", out)
 }

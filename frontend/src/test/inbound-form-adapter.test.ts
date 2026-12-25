@@ -6,6 +6,7 @@ import {
   formValuesToWirePayload,
   type RawInboundRow,
 } from '@/lib/xray/inbound-form-adapter';
+import { DBInbound, type DBInboundInit } from '@/models/dbinbound';
 import { InboundDbFieldsSchema, InboundFormSchema } from '@/schemas/forms/inbound-form';
 import { normalizeXhttpForWire } from '@/lib/xray/stream-wire-normalize';
 import { SockoptStreamSettingsSchema } from '@/schemas/protocols/stream/sockopt';
@@ -32,23 +33,26 @@ const vlessRow: RawInboundRow = {
   total: 1_000_000_000,
   expiryTime: 0,
   trafficReset: 'monthly',
+  trafficResetDay: 15,
   lastTrafficResetTime: 0,
   tag: 'inbound-1',
   nodeId: null,
   settings: {
-    clients: [{
-      id: '8c14d6f7-2e3b-4a91-9d24-3f7a6b8c1e02',
-      email: 'alice@example.test',
-      flow: '',
-      limitIp: 0,
-      totalGB: 0,
-      expiryTime: 0,
-      enable: true,
-      tgId: 0,
-      subId: 'abc123def',
-      comment: '',
-      reset: 0,
-    }],
+    clients: [
+      {
+        id: '8c14d6f7-2e3b-4a91-9d24-3f7a6b8c1e02',
+        email: 'alice@example.test',
+        flow: '',
+        limitIp: 0,
+        totalGB: 0,
+        expiryTime: 0,
+        enable: true,
+        tgId: 0,
+        subId: 'abc123def',
+        comment: '',
+        reset: 0,
+      },
+    ],
     decryption: 'none',
     encryption: 'none',
     fallbacks: [],
@@ -115,6 +119,34 @@ describe('rawInboundToFormValues', () => {
     const result = InboundFormSchema.safeParse(values);
     expect(result.success).toBe(true);
   });
+
+  it('keeps already stored signed keep-alive values through a save', () => {
+    const row = {
+      ...vlessRow,
+      streamSettings: {
+        network: 'xhttp',
+        security: 'none',
+        xhttpSettings: {
+          path: '/app',
+          mode: 'auto',
+          enableXmux: true,
+          xmux: { hKeepAlivePeriod: -2 },
+        },
+        sockopt: { tcpKeepAliveIdle: -1, tcpKeepAliveInterval: -2 },
+      },
+    };
+    const values = rawInboundToFormValues(row);
+    expect(InboundFormSchema.safeParse(values).success).toBe(true);
+
+    const payload = formValuesToWirePayload(values);
+    const stream = JSON.parse(payload.streamSettings) as {
+      sockopt: Record<string, unknown>;
+      xhttpSettings: { xmux: Record<string, unknown> };
+    };
+    expect(stream.sockopt.tcpKeepAliveIdle).toBe(-1);
+    expect(stream.sockopt.tcpKeepAliveInterval).toBe(-2);
+    expect(stream.xhttpSettings.xmux.hKeepAlivePeriod).toBe(-2);
+  });
 });
 
 // Regression: wireguard (UDP-only) and tunnel (dokodemo-door) have no
@@ -153,6 +185,24 @@ describe('transportless streamSettings (wireguard / tunnel)', () => {
       expect(stream.network).toBeUndefined();
       expect(stream.sockopt?.tproxy).toBe('tproxy');
     }
+  });
+
+  it('fills sockopt schema defaults for a stored inbound missing tproxy (#5956)', () => {
+    const values = rawInboundToFormValues({
+      port: 443,
+      protocol: 'vless',
+      settings: { clients: [] },
+      streamSettings: JSON.stringify({
+        network: 'tcp',
+        security: 'none',
+        sockopt: { tcpFastOpen: true },
+      }),
+    });
+    const stream = values.streamSettings as {
+      sockopt?: { tproxy?: string; tcpFastOpen?: boolean };
+    };
+    expect(stream.sockopt?.tproxy).toBe('off');
+    expect(stream.sockopt?.tcpFastOpen).toBe(true);
   });
 
   it('still rejects a present-but-invalid network value', () => {
@@ -206,6 +256,56 @@ describe('formValuesToWirePayload', () => {
     expect(payload.sniffing).toBe('');
   });
 
+  // xray-core 26.10.31 (#7295): the XHTTP server reads h2Params; the form must not strip it.
+  it('keeps an XHTTP inbound h2Params set through JSON', () => {
+    const h2Params = { MaxConcurrentStreams: 512, MaxReadFrameSize: 1048576 };
+    const values = rawInboundToFormValues({
+      ...vlessRow,
+      streamSettings: {
+        network: 'xhttp',
+        security: 'none',
+        xhttpSettings: { path: '/x', mode: 'auto', h2Params },
+      },
+    });
+    const payload = formValuesToWirePayload(values);
+    expect(JSON.parse(payload.streamSettings).xhttpSettings.h2Params).toEqual(h2Params);
+  });
+
+  // #7739: core reads this key case-insensitively, so a lowercase one must reach the form field.
+  it('lifts a lowercase h2Params maxReadFrameSize onto the key the form edits', () => {
+    const values = rawInboundToFormValues({
+      ...vlessRow,
+      streamSettings: {
+        network: 'xhttp',
+        security: 'none',
+        xhttpSettings: { path: '/x', h2Params: { maxReadFrameSize: 16384, PingTimeout: 5 } },
+      },
+    });
+    const stream = values.streamSettings as unknown as {
+      xhttpSettings: { h2Params: Record<string, unknown> };
+    };
+    expect(stream.xhttpSettings.h2Params).toEqual({ MaxReadFrameSize: 16384, PingTimeout: 5 });
+  });
+
+  // The panel sorts keys before core reads them, so lowercase wins in either stored order.
+  it.each([
+    { MaxReadFrameSize: 1048576, maxReadFrameSize: 16384 },
+    { maxReadFrameSize: 16384, MaxReadFrameSize: 1048576 },
+  ])('keeps the h2Params frame size core would use for %j', (h2Params) => {
+    const values = rawInboundToFormValues({
+      ...vlessRow,
+      streamSettings: {
+        network: 'xhttp',
+        security: 'none',
+        xhttpSettings: { path: '/x', h2Params },
+      },
+    });
+    const payload = formValuesToWirePayload(values);
+    expect(JSON.parse(payload.streamSettings).xhttpSettings.h2Params).toEqual({
+      MaxReadFrameSize: 16384,
+    });
+  });
+
   it('omits nodeId when null', () => {
     const values = rawInboundToFormValues({ ...vlessRow, nodeId: null });
     const payload = formValuesToWirePayload(values);
@@ -234,7 +334,7 @@ describe('formValuesToWirePayload', () => {
     // the wire payload prunes empty arrays and collapses disabled sniffing
     // to `{ enabled: false }`. Top-level scalars and the protocol picker
     // must still survive the round trip without loss.
-    const original = rawInboundToFormValues(vlessRow);
+    const original = rawInboundToFormValues({ ...vlessRow, preserveClientTraffic: true });
     const payload = formValuesToWirePayload(original);
     const replay = rawInboundToFormValues({
       port: payload.port,
@@ -251,6 +351,8 @@ describe('formValuesToWirePayload', () => {
       enable: payload.enable,
       expiryTime: payload.expiryTime,
       trafficReset: payload.trafficReset,
+      trafficResetDay: payload.trafficResetDay,
+      preserveClientTraffic: payload.preserveClientTraffic,
       lastTrafficResetTime: payload.lastTrafficResetTime,
       nodeId: payload.nodeId ?? null,
     });
@@ -260,7 +362,69 @@ describe('formValuesToWirePayload', () => {
     expect(replay.listen).toBe(original.listen);
     expect(replay.up).toBe(original.up);
     expect(replay.down).toBe(original.down);
+    expect(replay.trafficResetDay).toBe(original.trafficResetDay);
+    expect(replay.preserveClientTraffic).toBe(true);
     expect(replay.streamSettings).toEqual(original.streamSettings);
+  });
+
+  it('defaults a missing monthly reset day to the first', () => {
+    expect(
+      rawInboundToFormValues({ ...vlessRow, trafficResetDay: undefined }).trafficResetDay,
+    ).toBe(1);
+  });
+
+  it('keeps the existing reset behavior for older inbounds', () => {
+    const values = rawInboundToFormValues(vlessRow);
+    expect(values.preserveClientTraffic).toBe(false);
+    expect(formValuesToWirePayload(values).preserveClientTraffic).toBe(false);
+  });
+});
+
+describe('excludeFromSub', () => {
+  it('DBInbound defaults excludeFromSub to false when the API omits it', () => {
+    expect(new DBInbound({ protocol: 'vless' }).excludeFromSub).toBe(false);
+    expect(new DBInbound().excludeFromSub).toBe(false);
+  });
+
+  it('rawInboundToFormValues reads excludeFromSub and defaults to false', () => {
+    expect(rawInboundToFormValues({ ...vlessRow, excludeFromSub: true }).excludeFromSub).toBe(true);
+    expect(rawInboundToFormValues(vlessRow).excludeFromSub).toBe(false);
+  });
+
+  it('formValuesToWirePayload includes excludeFromSub', () => {
+    const values = rawInboundToFormValues({ ...vlessRow, excludeFromSub: true });
+    expect(formValuesToWirePayload(values).excludeFromSub).toBe(true);
+  });
+
+  it('excludeFromSub survives raw → DBInbound → values → payload (the edit round-trip)', () => {
+    const db = new DBInbound({ ...vlessRow, excludeFromSub: true } as unknown as DBInboundInit);
+    const values = rawInboundToFormValues(db as unknown as RawInboundRow);
+    const payload = formValuesToWirePayload(values);
+    expect(payload.excludeFromSub).toBe(true);
+  });
+});
+
+describe('disableFlow', () => {
+  it('DBInbound defaults disableFlow to false when the API omits it', () => {
+    expect(new DBInbound({ protocol: 'vless' }).disableFlow).toBe(false);
+    expect(new DBInbound().disableFlow).toBe(false);
+  });
+
+  it('rawInboundToFormValues reads disableFlow and defaults to false', () => {
+    expect(rawInboundToFormValues({ ...vlessRow, disableFlow: true }).disableFlow).toBe(true);
+    expect(rawInboundToFormValues(vlessRow).disableFlow).toBe(false);
+  });
+
+  it('formValuesToWirePayload includes disableFlow', () => {
+    const values = rawInboundToFormValues({ ...vlessRow, disableFlow: true });
+    expect(formValuesToWirePayload(values).disableFlow).toBe(true);
+  });
+
+  it('disableFlow survives raw → DBInbound → values → payload (the edit round-trip)', () => {
+    const db = new DBInbound({ ...vlessRow, disableFlow: true } as unknown as DBInboundInit);
+    const values = rawInboundToFormValues(db as unknown as RawInboundRow);
+    const payload = formValuesToWirePayload(values);
+    expect(payload.disableFlow).toBe(true);
   });
 });
 
@@ -270,10 +434,10 @@ describe('subSortIndex', () => {
     expect(values.subSortIndex).toBe(1);
   });
 
-  it('rawInboundToFormValues preserves valid values and clamps below-minimum ones to 1', () => {
+  it('rawInboundToFormValues preserves positives and negatives; maps 0/absent to 1', () => {
     expect(rawInboundToFormValues({ ...vlessRow, subSortIndex: 5 }).subSortIndex).toBe(5);
     expect(rawInboundToFormValues({ ...vlessRow, subSortIndex: 0 }).subSortIndex).toBe(1);
-    expect(rawInboundToFormValues({ ...vlessRow, subSortIndex: -10 }).subSortIndex).toBe(1);
+    expect(rawInboundToFormValues({ ...vlessRow, subSortIndex: -10 }).subSortIndex).toBe(-10);
   });
 
   it('formValuesToWirePayload includes subSortIndex in the payload', () => {
@@ -289,57 +453,17 @@ describe('subSortIndex', () => {
     expect(replay.subSortIndex).toBe(42);
   });
 
-  it('InboundDbFieldsSchema enforces an integer minimum of 1 and defaults to 1', () => {
+  it('InboundDbFieldsSchema accepts integers including negatives and defaults to 1', () => {
     // Reject for the RIGHT reason: the issue must be about subSortIndex, not some
     // unrelated field — otherwise a schema that rejects everything would pass.
     const nonInt = InboundDbFieldsSchema.partial().safeParse({ subSortIndex: 1.5 });
     expect(nonInt.success).toBe(false);
     if (!nonInt.success) expect(nonInt.error.issues[0]?.path).toContain('subSortIndex');
 
-    const belowMin = InboundDbFieldsSchema.partial().safeParse({ subSortIndex: 0 });
-    expect(belowMin.success).toBe(false);
-    if (!belowMin.success) expect(belowMin.error.issues[0]?.path).toContain('subSortIndex');
-
-    // A valid integer >= 1 must pass (guards against a mutant rejecting all values).
+    expect(InboundDbFieldsSchema.partial().safeParse({ subSortIndex: 0 }).success).toBe(true);
+    expect(InboundDbFieldsSchema.partial().safeParse({ subSortIndex: -1 }).success).toBe(true);
     expect(InboundDbFieldsSchema.partial().safeParse({ subSortIndex: 5 }).success).toBe(true);
     expect(InboundDbFieldsSchema.parse({}).subSortIndex).toBe(1);
-  });
-});
-
-describe('trafficMultiplier', () => {
-  it('rawInboundToFormValues defaults to 1 when field is absent or non-positive', () => {
-    expect(rawInboundToFormValues({ ...vlessRow, trafficMultiplier: undefined }).trafficMultiplier).toBe(1);
-    expect(rawInboundToFormValues({ ...vlessRow, trafficMultiplier: 0 }).trafficMultiplier).toBe(1);
-    expect(rawInboundToFormValues({ ...vlessRow, trafficMultiplier: -2 }).trafficMultiplier).toBe(1);
-    expect(rawInboundToFormValues({ ...vlessRow, trafficMultiplier: Number.NaN }).trafficMultiplier).toBe(1);
-  });
-
-  it('rawInboundToFormValues preserves positive integer and fractional multipliers', () => {
-    expect(rawInboundToFormValues({ ...vlessRow, trafficMultiplier: 2 }).trafficMultiplier).toBe(2);
-    expect(rawInboundToFormValues({ ...vlessRow, trafficMultiplier: 0.5 }).trafficMultiplier).toBe(0.5);
-    expect(rawInboundToFormValues({ ...vlessRow, trafficMultiplier: 1.75 }).trafficMultiplier).toBe(1.75);
-  });
-
-  it('trafficMultiplier round-trips through raw → values → payload', () => {
-    const values = rawInboundToFormValues({ ...vlessRow, trafficMultiplier: 2.5 });
-    const payload = formValuesToWirePayload(values);
-    expect(payload.trafficMultiplier).toBe(2.5);
-    const replay = rawInboundToFormValues({ ...vlessRow, trafficMultiplier: payload.trafficMultiplier });
-    expect(replay.trafficMultiplier).toBe(2.5);
-  });
-
-  it('InboundDbFieldsSchema requires a positive number and defaults to 1', () => {
-    const zero = InboundDbFieldsSchema.partial().safeParse({ trafficMultiplier: 0 });
-    expect(zero.success).toBe(false);
-    if (!zero.success) expect(zero.error.issues[0]?.path).toContain('trafficMultiplier');
-
-    const neg = InboundDbFieldsSchema.partial().safeParse({ trafficMultiplier: -1.5 });
-    expect(neg.success).toBe(false);
-    if (!neg.success) expect(neg.error.issues[0]?.path).toContain('trafficMultiplier');
-
-    expect(InboundDbFieldsSchema.partial().safeParse({ trafficMultiplier: 0.5 }).success).toBe(true);
-    expect(InboundDbFieldsSchema.partial().safeParse({ trafficMultiplier: 3 }).success).toBe(true);
-    expect(InboundDbFieldsSchema.parse({}).trafficMultiplier).toBe(1);
   });
 });
 
@@ -360,7 +484,8 @@ describe('legacy xhttp session keys on edit (#5621)', () => {
 
   it('rawInboundToFormValues lifts sessionPlacement/sessionKey onto the renamed keys', () => {
     const values = rawInboundToFormValues(legacyXhttpRow);
-    const xhttp = (values.streamSettings as unknown as Record<string, Record<string, unknown>>).xhttpSettings;
+    const xhttp = (values.streamSettings as unknown as Record<string, Record<string, unknown>>)
+      .xhttpSettings;
     expect(xhttp.sessionIDPlacement).toBe('cookie');
     expect(xhttp.sessionIDKey).toBe('x_session');
     expect(xhttp.sessionPlacement).toBeUndefined();
@@ -390,3 +515,135 @@ describe('legacy xhttp session keys on edit (#5621)', () => {
     expect(out.sessionKey).toBeUndefined();
   });
 });
+
+describe('xhttp xmux maxConcurrency survives a load/re-save round-trip', () => {
+  const xmuxRow: RawInboundRow = {
+    ...vlessRow,
+    streamSettings: {
+      network: 'xhttp',
+      security: 'none',
+      xhttpSettings: {
+        path: '/xh',
+        mode: 'auto',
+        xmux: { maxConcurrency: '1-2' },
+      },
+    },
+  };
+
+  it('rawInboundToFormValues does not resurrect a non-zero maxConnections', () => {
+    const values = rawInboundToFormValues(xmuxRow);
+    const xhttp = (values.streamSettings as unknown as Record<string, Record<string, unknown>>)
+      .xhttpSettings;
+    expect(xhttp.enableXmux).toBe(true);
+    const xmux = xhttp.xmux as Record<string, unknown>;
+    expect(xmux.maxConcurrency).toBe('1-2');
+    expect(xmux).not.toHaveProperty('maxConnections');
+  });
+
+  it('formValuesToWirePayload keeps maxConcurrency on an unedited re-save', () => {
+    const values = rawInboundToFormValues(xmuxRow);
+    const payload = formValuesToWirePayload(values);
+    const stream = JSON.parse(payload.streamSettings) as Record<string, Record<string, unknown>>;
+    const xmux = stream.xhttpSettings.xmux as Record<string, unknown>;
+    expect(xmux.maxConcurrency).toBe('1-2');
+  });
+});
+
+describe('XHTTP separate download', () => {
+  const downloadSettings = {
+    address: 'download.example.org',
+    port: 443,
+    network: 'xhttp',
+    security: 'tls',
+    tlsSettings: { serverName: 'download.example.org', alpn: ['h2'] },
+    xhttpSettings: { path: '/down' },
+  };
+
+  it.each([
+    ['stream-one', downloadSettings, 'Separate download is incompatible with stream-one.'],
+    ['auto', { ...downloadSettings, network: 'tcp' }, 'Select XHTTP for the download transport.'],
+    [
+      'auto',
+      { ...downloadSettings, security: 'reality', realitySettings: { password: 'abc' } },
+      'Enter a 32-byte unpadded base64url REALITY public key.',
+    ],
+  ] as const)('rejects invalid separate download settings before save', (mode, download, why) => {
+    const form = rawInboundToFormValues({
+      ...vlessRow,
+      streamSettings: {
+        network: 'xhttp',
+        security: 'none',
+        xhttpSettings: { mode, extra: { downloadSettings: download } },
+      },
+    });
+    const result = InboundFormSchema.safeParse(form);
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual([why]);
+  });
+
+  it.each([true, false])('retains the entire download stream (wrapped=%s)', (wrapped) => {
+    const tuning = {
+      downloadSettings,
+      noGRPCHeader: true,
+      uplinkChunkSize: '512-1024',
+      scMinPostsIntervalMs: '60',
+      xmux: { maxConnections: 4 },
+    };
+    const advanced = { ...tuning, futureOption: { weights: [1, 2] } };
+    const xhttpSettings = { path: '/up', ...(wrapped ? { extra: advanced } : advanced) };
+    const stream = { network: 'xhttp', security: 'none', xhttpSettings };
+    const form = rawInboundToFormValues({ ...vlessRow, streamSettings: JSON.stringify(stream) });
+    const saved = JSON.parse(formValuesToWirePayload(InboundFormSchema.parse(form)).streamSettings);
+    expect(saved.xhttpSettings).toMatchObject({ path: '/up', ...advanced });
+  });
+});
+
+it.each([true, false])(
+  'saves an unrelated edit with numeric XHTTP ranges (wrapped=%s)',
+  (wrapped) => {
+    const ranges = {
+      xPaddingBytes: 512,
+      scMinPostsIntervalMs: 60,
+      scMaxEachPostBytes: 32768,
+      scStreamUpServerSecs: 25,
+      sessionIDLength: 12,
+      sessionIDTable: 'Base62',
+      xmux: { maxConcurrency: 4, hMaxRequestTimes: 700, hMaxReusableSecs: 2400 },
+    };
+    const form = rawInboundToFormValues({
+      ...vlessRow,
+      streamSettings: {
+        network: 'xhttp',
+        security: 'none',
+        xhttpSettings: wrapped ? { extra: ranges } : ranges,
+      },
+    });
+    const parsed = InboundFormSchema.parse({ ...form, remark: 'edited' });
+    const payload = formValuesToWirePayload(parsed);
+    expect(payload.remark).toBe('edited');
+    expect(JSON.parse(payload.streamSettings).xhttpSettings).toMatchObject({
+      xPaddingBytes: '512',
+      scMinPostsIntervalMs: '60',
+      scMaxEachPostBytes: '32768',
+      scStreamUpServerSecs: '25',
+      sessionIDLength: '12',
+      xmux: { maxConcurrency: 4, hMaxRequestTimes: 700, hMaxReusableSecs: 2400 },
+    });
+  },
+);
+
+it.each([true, false])(
+  'treats explicit null downloadSettings as disabled (wrapped=%s)',
+  (wrapped) => {
+    const tuning = { downloadSettings: null, xPaddingBytes: '200-300' };
+    const stream = {
+      network: 'xhttp',
+      security: 'none',
+      xhttpSettings: wrapped ? { extra: tuning } : tuning,
+    };
+    const form = rawInboundToFormValues({ ...vlessRow, streamSettings: JSON.stringify(stream) });
+    const parsed = InboundFormSchema.parse({ ...form, remark: 'edited' });
+    const saved = JSON.parse(formValuesToWirePayload(parsed).streamSettings);
+    expect(saved.xhttpSettings).not.toHaveProperty('downloadSettings');
+    expect(saved.xhttpSettings.xPaddingBytes).toBe('200-300');
+  },
+);

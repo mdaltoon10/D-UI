@@ -14,19 +14,18 @@ interface SubPageData {
   subUrl?: string;
   subJsonUrl?: string;
   subClashUrl?: string;
+  subFormat?: 'raw' | 'json' | 'clash';
   subTitle?: string;
+  subSupportUrl?: string;
+  subUpdates?: number;
   links?: string[];
   emails?: string[];
+  linkRemarks?: string[];
   datepicker?: 'gregorian' | 'jalalian';
+  announce?: string;
   downloadByte?: string | number;
   uploadByte?: string | number;
   usedByte?: string | number;
-  upLimitMbps?: number;
-  downLimitMbps?: number;
-  ipLimit?: number;
-  showGauges?: boolean;
-  iranDirect?: boolean;
-  daltoonTemplate?: boolean;
 }
 
 interface Window {
@@ -35,29 +34,8 @@ interface Window {
   X_UI_DB_TYPE?: string;
   X_UI_IS_RESELLER?: boolean;
   X_UI_RESELLER_USER?: string;
+  X_UI_RESELLER_WEB_PATH?: string;
   __SUB_PAGE_DATA__?: SubPageData;
-}
-
-declare module 'qs' {
-  interface StringifyOptions {
-    arrayFormat?: 'indices' | 'brackets' | 'repeat' | 'comma';
-    encode?: boolean;
-    encoder?: (str: unknown, defaultEncoder: (s: unknown) => string, charset: string, type: 'key' | 'value') => string;
-    allowDots?: boolean;
-    skipNulls?: boolean;
-    addQueryPrefix?: boolean;
-  }
-  interface ParseOptions {
-    depth?: number;
-    arrayLimit?: number;
-    allowDots?: boolean;
-    parseArrays?: boolean;
-    ignoreQueryPrefix?: boolean;
-  }
-  export function stringify(obj: unknown, options?: StringifyOptions): string;
-  export function parse(str: string, options?: ParseOptions): Record<string, unknown>;
-  const qs: { stringify: typeof stringify; parse: typeof parse };
-  export default qs;
 }
 
 declare module 'persian-calendar-suite' {

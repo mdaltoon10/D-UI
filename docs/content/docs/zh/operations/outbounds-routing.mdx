@@ -1,11 +1,12 @@
 ---
 title: 出站与路由
-description: 在 D-UI 中调整出口流量——WARP 与 NordVPN 出站、出站订阅（服务器池）、路由规则以及负载均衡器。
+description: 在 3x-ui 中调整出口流量——WARP、NordVPN、PIA WireGuard、出站订阅（服务器池）、路由规则以及负载均衡器。
 icon: Route
 ---
 
 入站负责接受客户端；**出站**则决定客户端的流量接下来发往何处。
-D-UI 可以让流量经由 Cloudflare WARP、NordVPN，或从订阅导入的任意出站池转发，
+3x-ui 可以让流量经由 Cloudflare WARP、NordVPN、Private Internet Access
+（WireGuard），或从订阅导入的任意出站池转发，
 并通过路由规则和均衡器在它们之间进行选择。
 
 ## 编辑出站与路由
@@ -34,11 +35,15 @@ JSON，面板随后会重载 Xray。面板同时还提供**出站连通性测试
 ```
 
 **代理**出站（VLESS、VMess、Trojan、Shadowsocks）会转发到另一台
-服务器——便于进行链式代理或将部分流量发往境外。注意 D-UI 所使用的各种线路
-结构：**VLESS 采用扁平形式**（`address`/`port`/`id`/`flow`/
-`encryption`），**VMess 使用 `settings.vnext[]`**，而 **Trojan/Shadowsocks 使用
-`settings.servers[]`**。`streamSettings` 必须与目标的
+服务器——便于进行链式代理或将部分流量发往境外。服务器信息**直接写在 `settings` 中**：
+`address`、`port` 与凭据（`id`、`password`、`method` 或 `user`/`pass`）并列。
+Xray-core 26.12.22 不再接受旧的嵌套列表 `settings.vnext[]` 和 `settings.servers[]`；
+面板会在升级和保存时自动改写。`streamSettings` 必须与目标的
 [传输方式和安全设置](/docs/config/transports)保持一致。
+
+**Multiplex** 在一条隧道连接中承载多个连接，仅适用于 VLESS 和 VMess，写在 `settings.multiplex`
+中（`maxInnerConns` 用于 TCP，`xudpMaxInnerConns` 用于 UDP）。Xray-core 26.12.22 会忽略旧的出站级
+`mux`；面板会把它移到 `settings.multiplex`，而 26.12.22 之前的核心不读取该字段。
 
 在下方组装任意出站，并将生成的 JSON 粘贴到 **Xray 设置 → Outbounds** 中：
 
@@ -46,7 +51,7 @@ JSON，面板随后会重载 Xray。面板同时还提供**出站连通性测试
 
 ## Cloudflare WARP
 
-WARP 让你的服务器经由 Cloudflare 的网络出口。D-UI 可以为你注册一个
+WARP 让你的服务器经由 Cloudflare 的网络出口。3x-ui 可以为你注册一个
 WARP 账户，并将其接入一个标签为 **`warp`** 的 WireGuard 出站：
 
 <Steps>
@@ -60,7 +65,7 @@ WARP 账户，并将其接入一个标签为 **`warp`** 的 WireGuard 出站：
 <Step>
 ### 注册 WARP
 
-在面板的 WARP 控制项中注册一个账户。D-UI 会自动填入该出站的
+在面板的 WARP 控制项中注册一个账户。3x-ui 会自动填入该出站的
 密钥、地址、保留字节以及对端端点。
 </Step>
 
@@ -77,9 +82,38 @@ WARP 账户，并将其接入一个标签为 **`warp`** 的 WireGuard 出站：
 
 ## NordVPN
 
-D-UI 可以根据访问令牌获取 NordVPN（NordLynx/WireGuard）凭据（或
+3x-ui 可以根据访问令牌获取 NordVPN（NordLynx/WireGuard）凭据（或
 直接接受一个私钥），并列出国家/服务器，从而让你构建一个
-NordVPN 出站。
+NordVPN 出站。打开 **Xray → 出站 → 更多 → NordVPN**，登录或保存私钥后选择服务器并
+添加出站。可以连续添加多台服务器；每个 hostname 使用唯一的 `nord-<hostname>` 标签，
+同一服务器不能重复添加。
+
+对已添加行执行 **Reset** 时，会保留原服务器、标签、peer 和路由引用，只使用当前保存的
+NordVPN 凭据刷新该出站内嵌的私钥。登出只清除保存的凭据，已有出站继续使用其内嵌密钥；
+不再使用的 NordVPN 出站需要从出站列表中删除。
+
+## PIA WireGuard
+
+3x-ui 可以用 PIA 用户名和密码登录，从已验签的服务器列表里选择国家/区域/服务器，
+并生成 WireGuard 出站。打开 **Xray → 出站 → 更多 → PIA**，登录后选服务器并添加出站。
+可以添加多台服务器（每个 hostname 一条出站）。标签为 `pia-<region>-<server>`（例如
+`pia-us-east-useast1`）。添加或对该行 **Reset** 会向该服务器的 PIA `/addKey` 注册密钥。
+同一 hostname 不能添加两次。登出会清除保存的账户凭据；删除出站请在出站列表里操作。
+Reset 或删除出站不会撤销 PIA 账户侧的 WireGuard peer。
+
+默认情况下，登录仅保存 PIA 管理 API token（默认有效期 24 小时），在启用
+`NODE_TOKEN_ENCRYPTION` 时加密存储。如需自动续期即将过期的 token，请在启用
+`NODE_TOKEN_ENCRYPTION=migration` 或 `required` 并配置密钥后，于登录时主动勾选自动
+续期：密码将使用独立 AAD 和相同密钥加密保存。打开 PIA 或添加/重置服务器时会续期即将
+过期的 token；被 PIA 拒绝的 token 会续期并重试一次。你可以随时在 PIA 对话框中（或
+通过 `disableRenewal`）关闭自动续期，仅清除保存的密码而保留当前 token。续期失败会
+清空对话框中的过期状态并显示登录表单和错误提示，不改动已保存的凭据、出站和路由；
+如需移除，也可在登录表单中手动清除已保存的 PIA 凭据，不会影响现有出站和路由。关闭
+加密时自动续期不可用，token 过期后需要手动登录。续期不会重新注册或重启现有 WireGuard
+出站。
+
+请将 `XUI_NODE_TOKEN_KEY` 与数据库分开备份。若淘汰仍用于加密 PIA 凭据的密钥，Add/Reset 会失败，
+直到再次登录。对端 `allowedIPs` 仅为 `0.0.0.0/0`（IPv4）。
 
 ## 出站订阅（服务器池）
 
@@ -97,7 +131,7 @@ Xray 配置中——而不会改动你已保存的模板。这是订阅一*池*�
 导入的出站会获得**稳定的标签**：同一台服务器在多次刷新之间始终保持同一个标签，
 因此精确标签的路由/均衡器选择器会保持固定——而前缀/通配符选择器（例如 `hk-*`）
 则会随着服务器池的变化自动纳入新的服务器。支持的链接协议：`vmess`、`vless`、`trojan`、`ss`、
-`hysteria2`（`hy2`）以及 `wireguard`（`wg`）。面板会按定时器刷新已启用的
+`hysteria2`（`hy2`）、`wireguard`（`wg`）以及 `vpn`（AmneziaWG，来自 3x-ui 面板或 AmneziaVPN 应用密钥）。面板会按定时器刷新已启用的
 订阅，并在内容发生变化时重载 Xray。
 
 ## 路由规则
@@ -119,6 +153,28 @@ Xray 配置中——而不会改动你已保存的模板。这是订阅一*池*�
   }
 }
 ```
+
+### 区域 geo 数据库
+
+`geoip.dat` 和 `geosite.dat` 随面板一起提供。伊朗和俄罗斯的数据库
+（`geoip_IR.dat`、`geosite_IR.dat`、`geoip_RU.dat`、`geosite_RU.dat`）不随面板提供。
+配置第一次引用其中某个文件时（例如使用 **Iran** 预设，或规则中写有
+`ext:geoip_IR.dat:ir`），面板才会下载它，并用其来源发布的校验和进行验证。
+文件写入磁盘之前，Xray 继续使用之前的配置，状态页会显示正在下载；下载失败会自动重试。
+
+此时服务器需要能够访问 GitHub。在 Docker 中这些文件不包含在镜像内，容器重建后会重新下载。
+
+### Lua 脚本
+
+Xray 26.10.10 可以把路由和 DNS 交给 Lua 处理。**基础配置 → 路由脚本** 填写定义了
+`HandleRoute` 的 `.lua` 文件路径（绝对路径或相对于 Xray `bin` 目录）；**DNS → Lua
+脚本** 填写定义了 `HandleDNSQuery` 的文件，DNS 服务器的 **ID** 就是脚本选择它时使用的名称。
+
+<Callout type="warn">
+  路由脚本会取代**全部**路由规则，包括面板自带的 `api` 规则。请在脚本中把 `api` 入站
+  发往 `api` 出站，否则流量统计和客户端变更的实时生效都会停止。文件不存在或加载失败时
+  Xray 无法启动。
+</Callout>
 
 ## 均衡器
 

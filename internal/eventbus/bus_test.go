@@ -149,19 +149,66 @@ func TestBusPanicRecovery(t *testing.T) {
 	}
 }
 
-func TestBusBufferFull(t *testing.T) {
-	b := New(2)
+func TestBusBlockingSubscriberDoesNotStallOthers(t *testing.T) {
+	b := New(16)
 	defer b.Stop()
 
-	b.Subscribe("slow", func(e Event) {
-		time.Sleep(100 * time.Millisecond)
+	release := make(chan struct{})
+	b.Subscribe("blocking", func(e Event) {
+		<-release
 	})
 
-	b.Publish(Event{Type: EventOutboundDown})
-	b.Publish(Event{Type: EventOutboundUp})
+	fast := make(chan struct{}, 1)
+	b.Subscribe("fast", func(e Event) {
+		fast <- struct{}{}
+	})
+
 	b.Publish(Event{Type: EventXrayCrash})
 
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-fast:
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("a blocking subscriber stalled event delivery to another subscriber")
+	}
+	close(release)
+}
+
+func TestBusSubscriberRunsSerially(t *testing.T) {
+	b := New(16)
+	defer b.Stop()
+
+	var inFlight atomic.Int32
+	var maxSeen atomic.Int32
+	var wg sync.WaitGroup
+	const n = 8
+	wg.Add(n)
+
+	b.Subscribe("serial", func(Event) {
+		cur := inFlight.Add(1)
+		for {
+			m := maxSeen.Load()
+			if cur <= m || maxSeen.CompareAndSwap(m, cur) {
+				break
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+		inFlight.Add(-1)
+		wg.Done()
+	})
+
+	for range n {
+		b.Publish(Event{Type: EventXrayCrash})
+	}
+
+	select {
+	case <-waitDone(&wg):
+	case <-time.After(2 * time.Second):
+		t.Fatal("subscriber did not process all events")
+	}
+	if got := maxSeen.Load(); got != 1 {
+		t.Fatalf("subscriber ran concurrently with itself: max in-flight = %d, want 1", got)
+	}
 }
 
 func TestBusZeroTimestamp(t *testing.T) {
@@ -197,4 +244,18 @@ func waitDone(wg *sync.WaitGroup) <-chan struct{} {
 		close(ch)
 	}()
 	return ch
+}
+
+func TestBusSubscribeAfterStopIsNoop(t *testing.T) {
+	b := New(4)
+	b.Stop()
+
+	b.Subscribe("late", func(Event) {})
+
+	b.mu.RLock()
+	n := len(b.subs)
+	b.mu.RUnlock()
+	if n != 0 {
+		t.Fatalf("Subscribe after Stop registered %d subscriber(s), want 0 (a stopped bus must not accept new subscribers, and must not call wg.Add after wg.Wait has been entered)", n)
+	}
 }

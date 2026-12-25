@@ -11,23 +11,22 @@ import (
 
 	"github.com/mdaltoon10/D-UI/v3/internal/config"
 	"github.com/mdaltoon10/D-UI/v3/internal/database"
+	"github.com/mdaltoon10/D-UI/v3/internal/database/dbtest"
 	"github.com/mdaltoon10/D-UI/v3/internal/database/model"
-	duilogger "github.com/mdaltoon10/D-UI/v3/internal/logger"
+	xuilogger "github.com/mdaltoon10/D-UI/v3/internal/logger"
 	"github.com/mdaltoon10/D-UI/v3/internal/xray"
 
 	"github.com/op/go-logging"
 	"gorm.io/gorm"
 )
 
-// setupScaleDB initializes the DB for a scale benchmark on either Postgres
-// (DUI_DB_TYPE=postgres + DUI_DB_DSN) or SQLite (DUI_SCALE_TEST=1, temp file;
-// DUI_SCALE_DB_PATH persists the DB for manual smoke runs), and registers
-// cleanup. Skips the test when neither backend is configured.
-func setupScaleDB(t *testing.T) {
+// setupScaleDB opens package-isolated PostgreSQL or opt-in SQLite (XUI_SCALE_TEST); otherwise it skips.
+// XUI_SCALE_DB_PATH preserves SQLite for manual smoke runs instead of temporary-file cleanup.
+func setupScaleDB(t testing.TB) {
 	t.Helper()
-	duilogger.InitLogger(logging.ERROR)
+	xuilogger.InitLogger(logging.ERROR)
 
-	if os.Getenv("DUI_DB_TYPE") == "postgres" && strings.TrimSpace(os.Getenv("DUI_DB_DSN")) != "" {
+	if os.Getenv("XUI_DB_TYPE") == "postgres" && strings.TrimSpace(os.Getenv("XUI_DB_DSN")) != "" {
 		if err := database.InitDB(""); err != nil {
 			t.Fatalf("InitDB(postgres): %v", err)
 		}
@@ -35,39 +34,36 @@ func setupScaleDB(t *testing.T) {
 		return
 	}
 
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("DUI_SCALE_TEST"))) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("XUI_SCALE_TEST"))) {
 	case "1", "true", "yes":
-		dbPath := strings.TrimSpace(os.Getenv("DUI_SCALE_DB_PATH"))
+		dbPath := strings.TrimSpace(os.Getenv("XUI_SCALE_DB_PATH"))
 		if dbPath == "" {
 			dbPath = filepath.Join(t.TempDir(), "scale.db")
 		}
-		if err := database.InitDB(dbPath); err != nil {
-			t.Fatalf("InitDB(sqlite): %v", err)
-		}
-		t.Cleanup(func() { _ = database.CloseDB() })
+		dbtest.InitDB(t, dbPath)
 		return
 	}
 
-	t.Skip("set DUI_SCALE_TEST=1 (sqlite) or DUI_DB_TYPE=postgres + DUI_DB_DSN (postgres) to run the scale benchmark")
+	t.Skip("set XUI_SCALE_TEST=1 (sqlite) or XUI_DB_TYPE=postgres + XUI_DB_DSN (postgres) to run the scale benchmark")
 }
 
-// scaleSizes returns the default size ladder unless DUI_SCALE_SIZES overrides
+// scaleSizes returns the default size ladder unless XUI_SCALE_SIZES overrides
 // it with a comma-separated list (e.g. "500000" or "10000,100000,500000").
 func scaleSizes(t *testing.T, def ...int) []int {
 	t.Helper()
-	raw := strings.TrimSpace(os.Getenv("DUI_SCALE_SIZES"))
+	raw := strings.TrimSpace(os.Getenv("XUI_SCALE_SIZES"))
 	if raw == "" {
 		return def
 	}
 	var out []int
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
 		n, err := strconv.Atoi(part)
 		if err != nil || n <= 0 {
-			t.Fatalf("DUI_SCALE_SIZES: invalid size %q", part)
+			t.Fatalf("XUI_SCALE_SIZES: invalid size %q", part)
 		}
 		out = append(out, n)
 	}
@@ -84,11 +80,9 @@ type scaleDataset struct {
 	perInbound [][]model.Client
 }
 
-// seedScaleDataset seeds n healthy clients (future expiry, unfilled quota)
-// spread across numInbounds inbounds, writing inbounds, clients,
-// client_inbounds and client_traffics directly in one transaction — orders of
-// magnitude faster than SyncInbound and one fsync instead of thousands.
-func seedScaleDataset(t *testing.T, n, numInbounds int) scaleDataset {
+// seedScaleDataset writes healthy-client fixture tables directly in one transaction.
+// Skipping SyncInbound keeps per-client reconciliation out of benchmark setup.
+func seedScaleDataset(t testing.TB, n, numInbounds int) scaleDataset {
 	t.Helper()
 	db := database.GetDB()
 	resetScaleTables(t, db, "inbounds", "clients", "client_inbounds", "client_traffics")
@@ -189,10 +183,9 @@ func sampleEmails(emails []string, k int) []string {
 	return out
 }
 
-// resetScaleTables empties the given tables between sub-sizes. Postgres uses a
-// single TRUNCATE ... CASCADE; SQLite deletes per table and clears the
-// autoincrement counters so ids restart like RESTART IDENTITY.
-func resetScaleTables(t *testing.T, db *gorm.DB, tables ...string) {
+// resetScaleTables uses PostgreSQL TRUNCATE ... CASCADE with identity restart.
+// SQLite deletes table by table, then clears its autoincrement counters.
+func resetScaleTables(t testing.TB, db *gorm.DB, tables ...string) {
 	t.Helper()
 	if config.GetDBKind() == "postgres" {
 		stmt := "TRUNCATE TABLE " + strings.Join(tables, ", ") + " RESTART IDENTITY CASCADE"

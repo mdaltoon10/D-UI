@@ -45,16 +45,15 @@ func TestMergedNodeTreesScopesPerGuid(t *testing.T) {
 	}
 }
 
-// TestMergedNodeTreesOmitsEmpty keeps the payload small: empty GUID sets don't
-// appear as keys.
-func TestMergedNodeTreesOmitsEmpty(t *testing.T) {
+// Explicit empty reports are retained for the UI; omitted reports are unknown.
+func TestMergedNodeTreesKeepsEmpty(t *testing.T) {
 	p := newOnlineTestProcess()
 	p.SetNodeOnlineTree(1, map[string][]string{
 		"guid-a": {"user1"},
 		"guid-x": {},
 	})
-	if _, ok := p.GetMergedNodeTrees()["guid-x"]; ok {
-		t.Errorf("empty GUID set should be omitted: %v", p.GetMergedNodeTrees())
+	if got := p.GetMergedNodeTrees()["guid-x"]; got == nil || len(got) != 0 {
+		t.Errorf("expected an explicit empty GUID set: %v", p.GetMergedNodeTrees())
 	}
 }
 
@@ -118,15 +117,67 @@ func TestGetLocalActiveInboundsTracksGraceWindow(t *testing.T) {
 	}
 }
 
+func TestMergedActiveInboundTreesScopesPerGuid(t *testing.T) {
+	p := newOnlineTestProcess()
+	p.SetNodeActiveInboundTree(1, map[string][]string{
+		"guid-a": {"in-a", "in-a"},
+		"guid-b": {"in-b"},
+	})
+	p.SetNodeActiveInboundTree(2, map[string][]string{
+		"guid-a": {"in-c"},
+		"guid-c": {},
+	})
+
+	merged := p.GetMergedActiveInboundTrees()
+	assertSameSet(t, "guid-a", merged["guid-a"], []string{"in-a", "in-c"})
+	assertSameSet(t, "guid-b", merged["guid-b"], []string{"in-b"})
+	if idle := merged["guid-c"]; idle == nil || len(idle) != 0 {
+		t.Errorf("expected an explicit idle report for guid-c: %v", merged)
+	}
+}
+
+func TestMergedActiveInboundTreesPreferActivityToLegacy(t *testing.T) {
+	p := newOnlineTestProcess()
+	p.SetNodeActiveInboundTree(1, map[string][]string{"reported": nil, "legacy-only": nil})
+	p.SetNodeActiveInboundTree(2, map[string][]string{"reported": {}})
+	merged := p.GetMergedActiveInboundTrees()
+	if tags, ok := merged["legacy-only"]; !ok || tags != nil {
+		t.Fatalf("lost confirmed legacy report: %v", merged)
+	}
+	if tags := merged["reported"]; tags == nil || len(tags) != 0 {
+		t.Fatalf("successful idle report should take precedence over legacy: %v", merged)
+	}
+}
+
 // TestClearNodeOnlineClientsDropsNode mirrors a failed node probe: the node's
 // whole subtree contribution disappears immediately.
 func TestClearNodeOnlineClientsDropsNode(t *testing.T) {
 	p := newOnlineTestProcess()
 	p.SetNodeOnlineTree(3, map[string][]string{"guid-a": {"user1"}})
+	p.SetNodeActiveInboundTree(3, map[string][]string{"guid-a": {"in-a"}})
 	p.ClearNodeOnlineClients(3)
 
 	if _, ok := p.GetMergedNodeTrees()["guid-a"]; ok {
 		t.Errorf("node 3's subtree should be absent after ClearNodeOnlineClients")
+	}
+	if _, ok := p.GetMergedActiveInboundTrees()["guid-a"]; ok {
+		t.Errorf("node 3's active-inbound subtree should be absent after ClearNodeOnlineClients")
+	}
+}
+
+func TestSetNodeTreesEmptyInputDropsNode(t *testing.T) {
+	p := newOnlineTestProcess()
+	p.SetNodeOnlineTree(3, map[string][]string{"guid-a": {"user1"}})
+	p.SetNodeActiveInboundTree(3, map[string][]string{"guid-a": {"in-a"}})
+
+	p.SetNodeOnlineTree(3, nil)
+	p.SetNodeActiveInboundTree(3, nil)
+
+	if _, ok := p.GetMergedNodeTrees()["guid-a"]; ok {
+		t.Errorf("empty online tree should remove node 3's subtree")
+	}
+	if _, ok := p.GetMergedActiveInboundTrees()["guid-a"]; ok {
+		t.Errorf("empty active-inbound tree should remove node 3's subtree")
 	}
 }
 

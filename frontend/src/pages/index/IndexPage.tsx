@@ -1,14 +1,6 @@
 import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  Button,
-  ConfigProvider,
-  Layout,
-  message,
-  Modal,
-  Result,
-  Spin,
-} from 'antd';
+import { Button, ConfigProvider, Layout, Modal, Result, Spin, message } from 'antd';
 import {
   CopyOutlined,
   CloudDownloadOutlined,
@@ -19,23 +11,28 @@ import {
 } from '@ant-design/icons';
 
 import { HttpUtil, CPUFormatter, SizeFormatter, ClipboardManager, FileManager } from '@/utils';
-import { USAGE_CRIT_COLOR, USAGE_CRIT_PERCENT, USAGE_WARN_COLOR, USAGE_WARN_PERCENT } from '@/models/status';
+import {
+  USAGE_CRIT_COLOR,
+  USAGE_CRIT_PERCENT,
+  USAGE_WARN_COLOR,
+  USAGE_WARN_PERCENT,
+} from '@/models/status';
 import { useTheme } from '@/hooks/useTheme';
 import { useStatusQuery } from '@/api/queries/useStatusQuery';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import AppSidebar from '@/layouts/AppSidebar';
 import { LazyMount } from '@/components/utility';
+import SponsorSlot from '@/components/sponsor/SponsorSlot';
 import { setMessageInstance } from '@/utils/messageBus';
 import OverviewActionBar from './OverviewActionBar';
 import VitalTile from './VitalTile';
 import ThroughputCard from './ThroughputCard';
 import ConnectionsCard from './ConnectionsCard';
-import OverviewStatsCard from './OverviewStatsCard';
 import SystemStrip from './SystemStrip';
 import { mean, peak, useOverviewHistory } from './useOverviewHistory';
+import { OVERVIEW_RANGES } from './OverviewRangeSelect';
+import type { OverviewRange } from './OverviewRangeSelect';
 import type { PanelUpdateInfo } from './PanelUpdateModal';
-import ResellerDashboard from './ResellerDashboard';
-
 const JsonEditor = lazy(() => import('@/components/form/JsonEditor'));
 const PanelUpdateModal = lazy(() => import('./PanelUpdateModal'));
 const LogModal = lazy(() => import('./LogModal'));
@@ -43,16 +40,39 @@ const BackupModal = lazy(() => import('./BackupModal'));
 const SystemHistoryModal = lazy(() => import('./SystemHistoryModal'));
 const XrayMetricsModal = lazy(() => import('./XrayMetricsModal'));
 const XrayLogModal = lazy(() => import('./XrayLogModal'));
+const AmneziaWGLogModal = lazy(() => import('./AmneziaWGLogModal'));
 const VersionModal = lazy(() => import('./VersionModal'));
+import ResellerDashboard from './ResellerDashboard';
 import './IndexPage.css';
+
+function metricFoot(label: string, value: string) {
+  return (
+    <>
+      <span>{label}</span>
+      <bdi>{value}</bdi>
+    </>
+  );
+}
+
+function readHistoryRange(key: string): OverviewRange {
+  try {
+    const saved = localStorage.getItem(key);
+    return OVERVIEW_RANGES.find((range) => String(range) === saved) ?? 2;
+  } catch {
+    return 2;
+  }
+}
 
 export default function IndexPage() {
   const { t } = useTranslation();
   const { isDark, isUltra, antdThemeConfig } = useTheme();
   const { status, fetched, fetchError, refresh } = useStatusQuery();
   const { isMobile } = useMediaQuery();
+  const isReseller = typeof window !== 'undefined' && Boolean(window.X_UI_IS_RESELLER);
   const [messageApi, messageContextHolder] = message.useMessage();
-  useEffect(() => { setMessageInstance(messageApi); }, [messageApi]);
+  useEffect(() => {
+    setMessageInstance(messageApi);
+  }, [messageApi]);
 
   const [accessLogEnable, setAccessLogEnable] = useState(false);
   const [devChannelEnable, setDevChannelEnable] = useState(false);
@@ -71,13 +91,24 @@ export default function IndexPage() {
   const [sysHistoryOpen, setSysHistoryOpen] = useState(false);
   const [xrayMetricsOpen, setXrayMetricsOpen] = useState(false);
   const [xrayLogsOpen, setXrayLogsOpen] = useState(false);
+  const [amneziawgLogsOpen, setAmneziawgLogsOpen] = useState(false);
   const [versionOpen, setVersionOpen] = useState(false);
   const [configTextOpen, setConfigTextOpen] = useState(false);
   const [configText, setConfigText] = useState('');
   const [loading, setLoading] = useState(false);
   const [loadingTip, setLoadingTip] = useState(t('loading'));
 
-  const history = useOverviewHistory(status, fetched && !fetchError);
+  const historyRangeKey = 'd-ui:overview-range:' + (basePath || '/');
+  const [historyRange, setHistoryRange] = useState(() => readHistoryRange(historyRangeKey));
+  const changeHistoryRange = (range: OverviewRange) => {
+    setHistoryRange(range);
+    try {
+      localStorage.setItem(historyRangeKey, String(range));
+    } catch {
+      // A blocked browser store should still allow changes for this visit.
+    }
+  };
+  const history = useOverviewHistory(status, fetched && !fetchError, historyRange);
 
   useEffect(() => {
     HttpUtil.post<{ accessLogEnable?: boolean; devChannelEnable?: boolean }>(
@@ -93,79 +124,25 @@ export default function IndexPage() {
     });
   }, []);
 
-  const isReseller = (typeof window !== 'undefined' && typeof window.X_UI_BASE_PATH !== 'undefined')
-    ? !!window.X_UI_IS_RESELLER
-    : !!localStorage.getItem('daltoon_current_admin');
-
-  const currentAdminRaw = useMemo(() => {
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('daltoon_current_admin');
-      if (stored) return stored;
-      if (window.X_UI_RESELLER_USER) {
-        return JSON.stringify({ username: window.X_UI_RESELLER_USER });
-      }
-    }
-    return '{}';
-  }, []);
-
   const displayVersion = useMemo(
     () => window.X_UI_CUR_VER || panelUpdateInfo.currentVersion || '?',
     [panelUpdateInfo.currentVersion],
   );
 
-  const setBusy = useCallback(
-    ({ busy, tip }: { busy: boolean; tip?: string }) => {
-      setLoading(busy);
-      if (tip) setLoadingTip(tip);
-    },
-    [],
-  );
+  const setBusy = useCallback(({ busy, tip }: { busy: boolean; tip?: string }) => {
+    setLoading(busy);
+    if (tip) setLoadingTip(tip);
+  }, []);
 
   const stopXray = useCallback(async () => {
-    setBusy({ busy: true, tip: t('pages.index.stoppingXray', { defaultValue: 'Stopping Xray...' }) });
-    try {
-      const res = await HttpUtil.post('/panel/api/server/stopXrayService', undefined, { silent: true });
-      if (res?.success) {
-        messageApi.success(res.msg || t('pages.index.stoppedSuccess', { defaultValue: 'Xray stopped successfully.' }));
-      } else {
-        messageApi.info(t('pages.index.stopXrayNotice', { defaultValue: 'Xray service is stopping.' }));
-      }
-    } catch {
-      messageApi.info(t('pages.index.stopXrayNotice', { defaultValue: 'Xray service is stopping.' }));
-    } finally {
-      setTimeout(async () => {
-        try {
-          await refresh();
-        } catch {
-          // ignore transient errors during xray stop
-        }
-        setBusy({ busy: false });
-      }, 1000);
-    }
-  }, [messageApi, refresh, setBusy, t]);
+    await HttpUtil.post('/panel/api/server/stopXrayService');
+    await refresh();
+  }, [refresh]);
 
   const restartXray = useCallback(async () => {
-    setBusy({ busy: true, tip: t('pages.index.restartingXray', { defaultValue: 'Restarting Xray...' }) });
-    try {
-      const res = await HttpUtil.post('/panel/api/server/restartXrayService', undefined, { silent: true });
-      if (res?.success) {
-        messageApi.success(res.msg || t('pages.index.restartedSuccess', { defaultValue: 'Xray restarted successfully.' }));
-      } else {
-        messageApi.info(t('pages.index.restartingXrayNotice', { defaultValue: 'Xray service is restarting. Connection may briefly pause.' }));
-      }
-    } catch {
-      messageApi.info(t('pages.index.restartingXrayNotice', { defaultValue: 'Xray service is restarting. Connection may briefly pause.' }));
-    } finally {
-      setTimeout(async () => {
-        try {
-          await refresh();
-        } catch {
-          // ignore transient errors during xray restart
-        }
-        setBusy({ busy: false });
-      }, 1500);
-    }
-  }, [messageApi, refresh, setBusy, t]);
+    await HttpUtil.post('/panel/api/server/restartXrayService');
+    await refresh();
+  }, [refresh]);
 
   async function handleChannelChange(dev: boolean) {
     const res = await HttpUtil.post('/panel/api/server/setUpdateChannel', { dev });
@@ -189,7 +166,7 @@ export default function IndexPage() {
 
   async function copyConfig() {
     const ok = await ClipboardManager.copyText(configText || '');
-    if (ok) messageApi.success('Copied');
+    if (ok) messageApi.success(t('copied'));
   }
 
   function downloadConfig() {
@@ -197,7 +174,6 @@ export default function IndexPage() {
   }
 
   const pageClass = `index-page ${isDark ? 'is-dark' : ''} ${isUltra ? 'is-ultra' : ''}`.trim();
-
   const totalDisk = status.disk.total;
   const freeDisk = Math.max(0, totalDisk - status.disk.current);
 
@@ -210,11 +186,30 @@ export default function IndexPage() {
     ];
     const list = (xs: typeof items) => xs.map((i) => `${i.name} ${i.value.toFixed(0)}%`).join(', ');
     const crit = items.filter((i) => i.value >= USAGE_CRIT_PERCENT);
-    if (crit.length) return { text: t('pages.index.healthCritical', { list: list(crit) }), color: USAGE_CRIT_COLOR };
+    if (crit.length)
+      return {
+        text: t('pages.index.healthCritical', { list: list(crit) }),
+        color: USAGE_CRIT_COLOR,
+      };
     const warm = items.filter((i) => i.value >= USAGE_WARN_PERCENT);
-    if (warm.length) return { text: t('pages.index.healthWarm', { list: list(warm) }), color: USAGE_WARN_COLOR };
+    if (warm.length)
+      return { text: t('pages.index.healthWarm', { list: list(warm) }), color: USAGE_WARN_COLOR };
     return null;
   }, [status, t]);
+
+  if (isReseller) {
+    return (
+      <ConfigProvider theme={antdThemeConfig}>
+        {messageContextHolder}
+        <Layout id="content-layout" className={`app-page-shell ${isDark ? 'is-dark' : ''} ${isUltra ? 'is-ultra' : ''}`}>
+          <AppSidebar />
+          <Layout.Content id="content-layout-inner" className="app-page-content">
+            {status ? <ResellerDashboard currentAdminRaw={window.X_UI_RESELLER_USER || ''} status={status} /> : <div style={{ display: 'flex', justifyContent: 'center', padding: 48 }}><Spin size="large" /></div>}
+          </Layout.Content>
+        </Layout>
+      </ConfigProvider>
+    );
+  }
 
   return (
     <ConfigProvider theme={antdThemeConfig}>
@@ -225,6 +220,7 @@ export default function IndexPage() {
         <Layout className="content-shell">
           <Layout.Content className="content-area">
             <Spin
+              aria-live="off"
               spinning={loading || !fetched}
               delay={200}
               description={loading ? loadingTip : t('loading')}
@@ -237,10 +233,12 @@ export default function IndexPage() {
                   status="error"
                   title={t('somethingWentWrong')}
                   subTitle={fetchError}
-                  extra={<Button type="primary" onClick={refresh}>{t('refresh')}</Button>}
+                  extra={
+                    <Button type="primary" onClick={refresh}>
+                      {t('refresh')}
+                    </Button>
+                  }
                 />
-              ) : isReseller ? (
-                <ResellerDashboard currentAdminRaw={currentAdminRaw || '{}'} status={status} />
               ) : (
                 <div className="ov-page">
                   <OverviewActionBar
@@ -250,10 +248,13 @@ export default function IndexPage() {
                     panelVersion={displayVersion}
                     latestVersion={panelUpdateInfo.latestVersion}
                     updateAvailable={panelUpdateInfo.updateAvailable}
+                    historyRange={historyRange}
+                    onHistoryRangeChange={changeHistoryRange}
                     onStopXray={stopXray}
                     onRestartXray={restartXray}
                     onOpenLogs={() => setLogsOpen(true)}
                     onOpenXrayLogs={() => setXrayLogsOpen(true)}
+                    onOpenAmneziaWGLogs={() => setAmneziawgLogsOpen(true)}
                     onOpenConfig={openConfig}
                     onOpenBackup={() => setBackupOpen(true)}
                     onOpenSystemHistory={() => setSysHistoryOpen(true)}
@@ -261,6 +262,8 @@ export default function IndexPage() {
                     onOpenPanelUpdate={() => setPanelUpdateOpen(true)}
                     onOpenVersionSwitch={() => setVersionOpen(true)}
                   />
+
+                  <SponsorSlot slot="dashboard" />
 
                   {health && (
                     <div className="ov-health" style={{ color: health.color }}>
@@ -270,54 +273,83 @@ export default function IndexPage() {
                   )}
 
                   <hr className="ov-rule" />
-                  
-                  <OverviewStatsCard isMobile={isMobile} />
 
                   <div className="ov-vitals">
                     <VitalTile
-                      icon={<DashboardOutlined />}
+                      icon={<DashboardOutlined aria-hidden />}
                       label={t('pages.index.cpu')}
+                      available={status.metricAvailable('cpu')}
                       percent={status.cpu.percent}
                       statusColor={status.cpu.color}
-                      detail={`${CPUFormatter.cpuCoreFormat(status.cpuCores)} / ${status.logicalPro}T · ${CPUFormatter.cpuSpeedFormat(status.cpuSpeedMhz)}`}
-                      footLeft={`${t('pages.index.avg')} ${mean(history.series.cpu).toFixed(0)}%`}
-                      footRight={`${t('pages.index.peak')} ${peak(history.series.cpu).toFixed(0)}%`}
+                      detail={
+                        status.resourceScope === 'container'
+                          ? `${status.logicalPro} vCPU`
+                          : CPUFormatter.cpuSpecFormat(
+                              status.cpuCores,
+                              status.logicalPro,
+                              status.cpuSpeedMhz,
+                            )
+                      }
+                      footLeft={metricFoot(
+                        t('pages.index.avg'),
+                        `${mean(history.series.cpu).toFixed(0)}%`,
+                      )}
+                      footRight={metricFoot(
+                        t('pages.index.peak'),
+                        `${peak(history.series.cpu).toFixed(0)}%`,
+                      )}
                       data={history.series.cpu}
                       isMobile={isMobile}
                     />
-
                     <VitalTile
-                      icon={<DatabaseOutlined />}
+                      icon={<DatabaseOutlined aria-hidden />}
                       label={t('pages.index.memory')}
                       percent={status.mem.percent}
                       statusColor={status.mem.color}
                       detail={`${SizeFormatter.sizeFormat(status.mem.current)} / ${SizeFormatter.sizeFormat(status.mem.total)}`}
-                      footLeft={`${t('pages.index.avg')} ${mean(history.series.mem).toFixed(0)}%`}
-                      footRight={`${t('pages.index.peak')} ${peak(history.series.mem).toFixed(0)}%`}
+                      footLeft={metricFoot(
+                        t('pages.index.avg'),
+                        `${mean(history.series.mem).toFixed(0)}%`,
+                      )}
+                      footRight={metricFoot(
+                        t('pages.index.peak'),
+                        `${peak(history.series.mem).toFixed(0)}%`,
+                      )}
                       data={history.series.mem}
                       isMobile={isMobile}
                     />
-
                     <VitalTile
-                      icon={<SwapOutlined />}
+                      icon={<SwapOutlined aria-hidden />}
                       label={t('pages.index.swap')}
+                      available={status.metricAvailable('swap')}
                       percent={status.swap.percent}
                       statusColor={status.swap.color}
                       detail={`${SizeFormatter.sizeFormat(status.swap.current)} / ${SizeFormatter.sizeFormat(status.swap.total)}`}
-                      footLeft={`${t('pages.index.avg')} ${mean(history.series.swap).toFixed(1)}%`}
-                      footRight={`${t('pages.index.peak')} ${peak(history.series.swap).toFixed(0)}%`}
+                      footLeft={metricFoot(
+                        t('pages.index.avg'),
+                        `${mean(history.series.swap).toFixed(1)}%`,
+                      )}
+                      footRight={metricFoot(
+                        t('pages.index.peak'),
+                        `${peak(history.series.swap).toFixed(0)}%`,
+                      )}
                       data={history.series.swap}
                       isMobile={isMobile}
                     />
-
                     <VitalTile
-                      icon={<HddOutlined />}
+                      icon={<HddOutlined aria-hidden />}
                       label={t('pages.index.storage')}
                       percent={status.disk.percent}
                       statusColor={status.disk.color}
                       detail={`${SizeFormatter.sizeFormat(status.disk.current)} / ${SizeFormatter.sizeFormat(totalDisk)}`}
-                      footLeft={`${t('pages.index.free')} ${SizeFormatter.sizeFormat(freeDisk)}`}
-                      footRight={`${t('pages.index.avg')} ${mean(history.series.diskUsage).toFixed(1)}%`}
+                      footLeft={metricFoot(
+                        t('pages.index.free'),
+                        SizeFormatter.sizeFormat(freeDisk),
+                      )}
+                      footRight={metricFoot(
+                        t('pages.index.avg'),
+                        `${mean(history.series.diskUsage).toFixed(1)}%`,
+                      )}
                       data={history.series.diskUsage}
                       isMobile={isMobile}
                     />
@@ -331,7 +363,6 @@ export default function IndexPage() {
                       labels={history.labels}
                       isMobile={isMobile}
                     />
-
                     <ConnectionsCard
                       status={status}
                       tcp={history.series.tcpCount}
@@ -344,7 +375,7 @@ export default function IndexPage() {
                   <SystemStrip
                     status={status}
                     showIp={showIp}
-                    onToggleIp={() => setShowIp((prev) => !prev)}
+                    onToggleIp={() => setShowIp((v) => !v)}
                   />
                 </div>
               )}
@@ -386,6 +417,9 @@ export default function IndexPage() {
         <LazyMount when={xrayLogsOpen}>
           <XrayLogModal open={xrayLogsOpen} onClose={() => setXrayLogsOpen(false)} />
         </LazyMount>
+        <LazyMount when={amneziawgLogsOpen}>
+          <AmneziaWGLogModal open={amneziawgLogsOpen} onClose={() => setAmneziawgLogsOpen(false)} />
+        </LazyMount>
         <LazyMount when={versionOpen}>
           <VersionModal
             open={versionOpen}
@@ -400,16 +434,14 @@ export default function IndexPage() {
             open={configTextOpen}
             title={t('pages.index.config')}
             width={isMobile ? '100%' : 900}
-            style={isMobile
-              ? { top: 20, maxWidth: 'calc(100vw - 16px)' }
-              : { top: 20 }}
+            style={isMobile ? { top: 20, maxWidth: 'calc(100vw - 16px)' } : { top: 20 }}
             onCancel={() => setConfigTextOpen(false)}
             footer={[
               <Button
                 key="download"
                 onClick={downloadConfig}
                 size={isMobile ? 'small' : 'middle'}
-                icon={<CloudDownloadOutlined />}
+                icon={<CloudDownloadOutlined aria-hidden />}
               >
                 {isMobile ? 'Download' : 'config.json'}
               </Button>,
@@ -418,7 +450,7 @@ export default function IndexPage() {
                 type="primary"
                 onClick={copyConfig}
                 size={isMobile ? 'small' : 'middle'}
-                icon={<CopyOutlined />}
+                icon={<CopyOutlined aria-hidden />}
               >
                 Copy
               </Button>,

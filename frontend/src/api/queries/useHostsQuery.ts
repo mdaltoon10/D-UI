@@ -15,19 +15,21 @@ async function fetchHosts(): Promise<HostRecord[]> {
   return Array.isArray(validated.obj) ? validated.obj : [];
 }
 
-export function useHostsQuery() {
+export function useHostsQuery(options?: { enabled?: boolean }) {
+  const enabled = options?.enabled ?? true;
   const query = useQuery({
     queryKey: keys.hosts.list(),
     queryFn: fetchHosts,
+    enabled,
   });
 
-  const hosts = useMemo(() => query.data ?? [], [query.data]);
+  const hosts = useMemo(() => (enabled ? (query.data ?? []) : []), [enabled, query.data]);
 
   return {
     hosts,
-    loading: query.isFetching,
-    fetched: query.data !== undefined || query.isError,
-    fetchError: query.error ? (query.error as Error).message : '',
+    loading: enabled ? query.isFetching : false,
+    fetched: !enabled || query.data !== undefined || query.isError,
+    fetchError: enabled && query.error ? (query.error as Error).message : '',
     refetch: query.refetch,
   };
 }

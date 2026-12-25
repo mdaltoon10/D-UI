@@ -1,11 +1,8 @@
-/**
- * Returns `(<mult>x)` when trafficMultiplier is valid and !== 1, else `''`.
- */
 export function formatMultiplierBadge(trafficMultiplier?: number): string {
   const mult =
-    typeof trafficMultiplier === 'number'
-    && Number.isFinite(trafficMultiplier)
-    && trafficMultiplier > 0
+    typeof trafficMultiplier === 'number' &&
+    Number.isFinite(trafficMultiplier) &&
+    trafficMultiplier > 0
       ? trafficMultiplier
       : 1;
   return mult === 1 ? '' : `(${mult}x)`;
@@ -32,6 +29,7 @@ export function formatTunnelConfigMeta(
   inbound: { id?: number; tag?: string; remark?: string; trafficMultiplier?: number },
   email?: string,
   totalCount = 1,
+  endpoint = '',
 ): {
   label?: string;
   fileName: string;
@@ -43,13 +41,19 @@ export function formatTunnelConfigMeta(
   const inboundName =
     formatInboundLabel(inbound.tag, inbound.remark, inbound.trafficMultiplier) ||
     (inbound.id != null ? `inbound-${inbound.id}` : '');
-  const label = totalCount > 1 ? inboundName : undefined;
-  const suffix = inbound.remark || inbound.tag || (inbound.id != null ? `${inbound.id}` : '');
+  const baseName = [baseInboundName, endpoint].filter(Boolean).join(' - ');
+  const name = [inboundName, endpoint].filter(Boolean).join(' - ');
+  const label = totalCount > 1 ? name : undefined;
+  const suffix = [
+    inbound.remark || inbound.tag || (inbound.id != null ? `${inbound.id}` : ''),
+    endpoint,
+  ]
+    .filter(Boolean)
+    .join('-');
   const safeSuffix = suffix ? `-${suffix.replace(/[^\w.-]+/g, '_')}` : '';
   const emailPrefix = email || 'client';
   const fileName = `${emailPrefix}${totalCount > 1 ? safeSuffix : ''}.conf`;
-  const baseQrRemark =
-    totalCount > 1 && baseInboundName ? [baseInboundName, email].filter(Boolean).join(' - ') : email || '';
+  const baseQrRemark = totalCount > 1 && baseName ? [baseName, email].filter(Boolean).join(' - ') : email || '';
   const badge = formatMultiplierBadge(inbound.trafficMultiplier);
   const qrRemark = badge ? (baseQrRemark ? `${baseQrRemark} ${badge}` : badge) : baseQrRemark;
 

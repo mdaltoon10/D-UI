@@ -8,25 +8,22 @@ import (
 	"github.com/mdaltoon10/D-UI/v3/internal/database"
 	"github.com/mdaltoon10/D-UI/v3/internal/database/model"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/entity"
-	"github.com/mdaltoon10/D-UI/v3/internal/web/middleware"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/service"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/service/panel"
+	"github.com/mdaltoon10/D-UI/v3/internal/web/middleware"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/session"
 
 	"github.com/gin-gonic/gin"
 )
 
-// DUIController is the main controller for the D-UI panel, serving the SPA shell.
-type DUIController struct {
+// XUIController is the main controller for the X-UI panel, serving the SPA shell.
+type XUIController struct {
 	BaseController
-	adminService panel.AdminService
 }
 
-// NewXUIController creates a new DUIController and initializes its routes.
-func NewXUIController(g *gin.RouterGroup) *DUIController {
-	a := &DUIController{
-		adminService: panel.AdminService{},
-	}
+// NewXUIController creates a new XUIController and initializes its routes.
+func NewXUIController(g *gin.RouterGroup) *XUIController {
+	a := &XUIController{}
 	a.initRouter(g)
 	return a
 }
@@ -37,91 +34,75 @@ func NewXUIController(g *gin.RouterGroup) *DUIController {
 // browser; React Router takes over and renders the correct page from the URL.
 // The /panel/api, /panel/setting, /panel/xray sub-routers register POST/JSON
 // endpoints on different paths and stay untouched by the shell handler.
-func (a *DUIController) initRouter(g *gin.RouterGroup) {
-	spaRoutes := []string{
-		"/",
-		"/inbounds",
-		"/clients",
-		"/groups",
-		"/nodes",
-		"/hosts",
-		"/settings",
-		"/xray",
-		"/outbound",
-		"/routing",
-		"/api-docs",
-		"/admin-access",
-		"/clients-admin",
-		"/authentication",
-	}
+func (a *XUIController) initRouter(g *gin.RouterGroup) {
+	g = g.Group("/panel")
+	g.Use(a.checkLogin)
+	g.Use(a.checkResellerContext)
+	g.Use(middleware.CSRFMiddleware(getRemoteIp))
 
-	// Register routes under /panel/
-	panelGroup := g.Group("/panel")
-	panelGroup.Use(a.checkLogin)
-	panelGroup.Use(middleware.CSRFMiddleware())
-
-	for _, r := range spaRoutes {
-		panelGroup.GET(r, a.panelSPA)
-	}
-
-	// Register routes under root base path as well (for direct SPA navigation without /panel prefix)
-	for _, r := range spaRoutes {
-		if r != "/" {
-			g.GET(r, a.checkLogin, a.panelSPA)
-		}
-	}
+	g.GET("/", a.panelSPA)
+	g.GET("/inbounds", a.panelSPA)
+	g.GET("/clients", a.panelSPA)
+	g.GET("/groups", a.panelSPA)
+	g.GET("/nodes", a.panelSPA)
+	g.GET("/settings", a.panelSPA)
+	g.GET("/xray", a.panelSPA)
+	g.GET("/outbound", a.panelSPA)
+	g.GET("/routing", a.panelSPA)
+	g.GET("/api-docs", a.panelSPA)
+	g.GET("/admins", a.panelSPA)
+	g.GET("/admin-access", a.panelSPA)
+	g.GET("/clients-admin", a.panelSPA)
+	g.GET("/authentication", a.panelSPA)
 
 	// SPA pages built by Vite don't have a server-rendered <meta name="csrf-token">,
 	// so they fetch the session token via this endpoint at startup and replay it
-	// on subsequent unsafe requests through axios.
-	panelGroup.GET("/csrf-token", a.csrfToken)
+	// on subsequent unsafe requests.
+	g.GET("/csrf-token", a.csrfToken)
 }
 
 // panelSPA serves the React SPA shell. Every GET under /panel/ that isn't an
 // API endpoint returns the same index.html — React Router reads the URL and
 // mounts the matching page on the client.
-func (a *DUIController) panelSPA(c *gin.Context) {
-	serveDistPage(c, "index.html")
+func (a *XUIController) panelSPA(c *gin.Context) {
+	serveDistPage(c, http.StatusOK, "index.html")
 }
 
 // HandleNoRoutePanelSPA serves the React shell for client-side routes that were
 // not explicitly registered in Gin. It intentionally runs from engine.NoRoute
 // instead of a /panel/*path wildcard so explicit JSON/API routes keep their
 // normal routing semantics.
-func (a *DUIController) HandleNoRoutePanelSPA(c *gin.Context) bool {
-	reqPath := c.Request.URL.Path
-	if isStaticAssetPath(reqPath) {
-		if idx := strings.Index(reqPath, "/assets/"); idx != -1 {
-			serveDistAsset(c, reqPath[idx:])
-			return true
-		}
-		return false
-	}
-
+func (a *XUIController) HandleNoRoutePanelSPA(c *gin.Context) bool {
 	if !isPanelSPAFallbackRequest(c) {
 		return false
 	}
-
+	reqPath := c.Request.URL.Path
 	basePath := c.GetString("base_path")
 	if basePath == "" {
 		basePath = "/"
 	}
-
-	// 1. Check if it's already been redirected by a reseller middleware/NoRoute
 	if c.GetHeader("X-Reseller-Redirected") == "true" {
 		if !isStaticAssetPath(reqPath) && !strings.Contains(reqPath, "/api/") && !strings.Contains(reqPath, "/ws") {
 			if !session.IsLogin(c) {
-				serveDistPage(c, "login.html")
+				serveDistPage(c, http.StatusUnauthorized, "login.html")
 			} else {
+				if !session.HasResellerSession(c) && session.GetMasterUser(c) != nil {
+					if wp := c.GetString("reseller_web_path"); wp != "" {
+						if db := database.GetDB(); db != nil {
+							var admin model.ResellerAdmin
+							if err := db.Where("LOWER(web_path) = LOWER(?)", wp).First(&admin).Error; err == nil {
+								c.Set("IMPERSONATE_RESELLER_ID", admin.Id)
+								c.Set("IMPERSONATE_RESELLER_USERNAME", admin.Username)
+							}
+						}
+					}
+				}
 				a.panelSPA(c)
 			}
 			return true
 		}
 	}
-
-	// 2. Check if this is a sub-path of a reseller (e.g. /Mamad/clients, /Mamad/panel/clients)
-	resellerPath, ok := a.isResellerSubPath(c)
-	if ok {
+	if resellerPath, ok := a.isResellerSubPath(c); ok {
 		c.Set("base_path", resellerPath)
 		c.Set("is_reseller", true)
 		basePath = resellerPath
@@ -129,29 +110,18 @@ func (a *DUIController) HandleNoRoutePanelSPA(c *gin.Context) bool {
 			if isAjax(c) {
 				pureJsonMsg(c, http.StatusUnauthorized, false, I18nWeb(c, "pages.login.loginAgain"))
 			} else {
-				serveDistPage(c, "login.html")
+				serveDistPage(c, http.StatusUnauthorized, "login.html")
 			}
 			c.Abort()
 			return true
 		}
-		a.panelSPA(c)
+	}
+	a.checkLogin(c)
+	if c.IsAborted() {
 		return true
 	}
-
-	if !session.IsLogin(c) {
-		if isAjax(c) {
-			pureJsonMsg(c, http.StatusUnauthorized, false, I18nWeb(c, "pages.login.loginAgain"))
-		} else {
-			c.Header("Cache-Control", "no-store")
-			c.Redirect(http.StatusTemporaryRedirect, c.GetString("base_path"))
-		}
-		c.Abort()
-		return true
-	}
-
 	if resellerId := session.GetLoginReseller(c); resellerId != "" {
-		db := database.GetDB()
-		if db != nil {
+		if db := database.GetDB(); db != nil {
 			var admin model.ResellerAdmin
 			if err := db.Where("id = ?", resellerId).First(&admin).Error; err == nil {
 				settingService := service.SettingService{}
@@ -160,93 +130,69 @@ func (a *DUIController) HandleNoRoutePanelSPA(c *gin.Context) bool {
 					mainBasePath = "/"
 				}
 				correctBasePath := "/"
-				trimmedMain := strings.Trim(mainBasePath, "/")
-				if trimmedMain != "" {
+				if trimmedMain := strings.Trim(mainBasePath, "/"); trimmedMain != "" {
 					correctBasePath += trimmedMain + "/"
 				}
 				correctBasePath += admin.WebPath + "/"
-
 				c.Set("base_path", correctBasePath)
 				c.Set("is_reseller", true)
-
-				if basePath != correctBasePath {
-					suffix := ""
-					if idx := strings.Index(reqPath, "/panel"); idx != -1 {
-						suffix = reqPath[idx+len("/panel"):]
-					}
-					c.Redirect(http.StatusTemporaryRedirect, correctBasePath+"panel"+suffix)
-					return true
-				}
 			}
 		}
-	}
-
-	// Impersonate the reseller if a master admin is visiting the reseller's panel
-	if basePath != "/" && session.GetLoginUser(c) != nil {
-		db := database.GetDB()
-		if db != nil {
+	} else if basePath != "/" && session.GetMasterUser(c) != nil {
+		if db := database.GetDB(); db != nil {
 			var admin model.ResellerAdmin
-			webPath := strings.Trim(basePath, "/")
-			parts := strings.Split(webPath, "/")
-			webPath = parts[len(parts)-1]
+			parts := strings.Split(strings.Trim(basePath, "/"), "/")
+			webPath := parts[len(parts)-1]
 			if err := db.Where("LOWER(web_path) = LOWER(?)", webPath).First(&admin).Error; err == nil {
 				c.Set("IMPERSONATE_RESELLER_ID", admin.Id)
 				c.Set("IMPERSONATE_RESELLER_USERNAME", admin.Username)
 			}
 		}
 	}
-
 	a.panelSPA(c)
 	return true
 }
 
-func (a *DUIController) isResellerSubPath(c *gin.Context) (string, bool) {
+func (a *XUIController) isResellerSubPath(c *gin.Context) (string, bool) {
 	reqPath := c.Request.URL.Path
 	if reqPath == "/" || reqPath == "" {
 		return "", false
 	}
-	segments := strings.Split(strings.Trim(reqPath, "/"), "/")
-	if len(segments) < 1 {
-		return "", false
-	}
-
 	settingService := service.SettingService{}
-	mainBasePath, err := settingService.GetBasePath()
-	if err != nil || mainBasePath == "" {
+	mainBasePath, _ := settingService.GetBasePath()
+	if mainBasePath == "" {
 		mainBasePath = "/"
 	}
-
 	trimmedMain := strings.Trim(mainBasePath, "/")
+	segments := strings.Split(strings.Trim(reqPath, "/"), "/")
+	if len(segments) == 0 {
+		return "", false
+	}
 	startIndex := 0
 	if trimmedMain != "" && segments[0] == trimmedMain {
 		startIndex = 1
 	}
-
 	if len(segments) <= startIndex {
 		return "", false
 	}
-
-	// Check if segment at startIndex is a reseller
 	webPath := segments[startIndex]
 	reserved := map[string]bool{
 		"panel": true, "assets": true, "api": true, "login": true, "logout": true,
 		"portal": true, "csrf-token": true, "getTwoFactorEnable": true, "ws": true, "sub": true,
 	}
-	if reserved[strings.ToLower(webPath)] {
+	if reserved[webPath] {
 		return "", false
 	}
-
-	admin, err := a.adminService.GetAdminByWebPath(webPath)
+	adminService := panel.AdminService{}
+	admin, err := adminService.GetAdminByWebPath(webPath)
 	if err != nil || admin == nil {
 		return "", false
 	}
-
 	resellerBasePath := "/"
 	if trimmedMain != "" {
 		resellerBasePath += trimmedMain + "/"
 	}
 	resellerBasePath += admin.WebPath + "/"
-
 	return resellerBasePath, true
 }
 
@@ -258,22 +204,38 @@ func isPanelSPAFallbackRequest(c *gin.Context) bool {
 		return false
 	}
 
-	reqPath := c.Request.URL.Path
+	basePath := c.GetString("base_path")
+	if basePath == "" {
+		basePath = "/"
+	}
+	panelPath := strings.TrimRight(basePath, "/") + "/panel"
 
-	// Don't serve SPA for static assets, API endpoints, WebSocket, or Subscriptions
-	if isStaticAssetPath(reqPath) ||
-		strings.Contains(reqPath, "/api/") ||
-		strings.HasSuffix(reqPath, "/api") ||
-		strings.Contains(reqPath, "/ws") ||
-		strings.Contains(reqPath, "/sub/") ||
-		strings.HasSuffix(reqPath, "/csrf-token") ||
-		strings.Contains(reqPath, "/csrf-token/") ||
-		strings.HasSuffix(reqPath, "/login") ||
-		strings.HasSuffix(reqPath, "/logout") ||
-		strings.HasSuffix(reqPath, "/getTwoFactorEnable") {
+	reqPath := c.Request.URL.Path
+	matchedPanel := reqPath == panelPath || strings.HasPrefix(reqPath, panelPath+"/")
+	if !matchedPanel && c.GetHeader("X-Reseller-Redirected") == "true" {
+		mainBP, _ := (&service.SettingService{}).GetBasePath()
+		if mainBP == "" {
+			mainBP = "/"
+		}
+		mainPanelPath := strings.TrimRight(mainBP, "/") + "/panel"
+		if reqPath == mainPanelPath || strings.HasPrefix(reqPath, mainPanelPath+"/") {
+			panelPath = mainPanelPath
+			matchedPanel = true
+		}
+	}
+	if !matchedPanel {
 		return false
 	}
 
+	if reqPath == panelPath+"/csrf-token" || strings.HasPrefix(reqPath, panelPath+"/csrf-token/") {
+		return false
+	}
+	if reqPath == panelPath+"/api" || strings.HasPrefix(reqPath, panelPath+"/api/") {
+		return false
+	}
+	if isStaticAssetPath(reqPath) {
+		return false
+	}
 	return true
 }
 
@@ -303,8 +265,8 @@ func acceptsHTML(accept string) bool {
 
 // csrfToken returns the session CSRF token to authenticated SPA clients.
 // The endpoint is GET (a safe method) so it bypasses CSRFMiddleware itself,
-// but checkLogin still gates the response — anonymous callers get 401/redirect.
-func (a *DUIController) csrfToken(c *gin.Context) {
+// but checkLogin still gates the response — anonymous callers get 401.
+func (a *XUIController) csrfToken(c *gin.Context) {
 	token, err := session.EnsureCSRFToken(c)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, entity.Msg{Success: false, Msg: err.Error()})

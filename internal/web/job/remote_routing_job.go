@@ -27,10 +27,10 @@ func (j *RemoteRoutingJob) Run() {
 		logger.Warning("Could not read Clash routing source:", err)
 		return
 	}
-	jsonRules, err := j.settingService.GetSubJsonRoutingRules()
+	jsonRouting, err := j.settingService.GetSubJsonRoutingRules()
 	if err != nil {
-		logger.Warning("Could not read JSON routing source:", err)
+		logger.Warning("Could not read JSON subscription routing source:", err)
 		return
 	}
-	sub.RefreshRemoteRoutingSources(happ, clash, jsonRules)
+	sub.RefreshRemoteRoutingSources(happ, clash, jsonRouting)
 }

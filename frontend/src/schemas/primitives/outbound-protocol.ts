@@ -1,3 +1,13 @@
+// xray-core lowercases a protocol id before it resolves the handler, so a
+// template pasted as "Freedom" still runs as the freedom outbound.
+export function isOutboundProtocol(
+  outbound: { protocol?: unknown } | null | undefined,
+  id: string,
+): boolean {
+  const protocol = outbound?.protocol;
+  return typeof protocol === 'string' && protocol.toLowerCase() === id;
+}
+
 export const OutboundProtocols = Object.freeze({
   Freedom: 'freedom',
   Blackhole: 'blackhole',
@@ -7,7 +17,10 @@ export const OutboundProtocols = Object.freeze({
   Trojan: 'trojan',
   Shadowsocks: 'shadowsocks',
   Wireguard: 'wireguard',
+  AmneziaWG: 'amneziawg',
+  OpenVPN: 'openvpn',
   Hysteria: 'hysteria',
+  Masque: 'masque',
   Socks: 'socks',
   HTTP: 'http',
   Loopback: 'loopback',
@@ -28,25 +41,3 @@ export const OutboundDomainStrategies = Object.freeze([
 ] as const);
 
 export type OutboundDomainStrategy = (typeof OutboundDomainStrategies)[number];
-
-export function isOutboundProtocol(value: unknown, targetProtocol?: string): boolean {
-  const proto =
-    typeof value === 'string'
-      ? value
-      : typeof (value as any)?.protocol === 'string'
-        ? (value as any).protocol
-        : undefined;
-
-  if (typeof proto !== 'string') {
-    return false;
-  }
-
-  const normalized = proto.toLowerCase();
-  if (targetProtocol !== undefined) {
-    return normalized === targetProtocol.toLowerCase();
-  }
-
-  return Object.values(OutboundProtocols).some(
-    (p) => typeof p === 'string' && p.toLowerCase() === normalized,
-  );
-}

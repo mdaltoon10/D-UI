@@ -5,6 +5,7 @@ import type { DNSOutboundSettings } from '@/schemas/protocols/outbound/dns';
 import type { FreedomOutboundSettings } from '@/schemas/protocols/outbound/freedom';
 import type { HttpOutboundSettings } from '@/schemas/protocols/outbound/http';
 import type { HysteriaOutboundSettings } from '@/schemas/protocols/outbound/hysteria';
+import type { MasqueOutboundSettings } from '@/schemas/protocols/outbound/masque';
 import type { LoopbackOutboundSettings } from '@/schemas/protocols/outbound/loopback';
 import type { ShadowsocksOutboundSettings } from '@/schemas/protocols/outbound/shadowsocks';
 import type { SocksOutboundSettings } from '@/schemas/protocols/outbound/socks';
@@ -46,13 +47,7 @@ export function createDefaultDNSOutboundSettings(): DNSOutboundSettings {
 }
 
 export function createDefaultVmessOutboundSettings(): VmessOutboundSettings {
-  return {
-    vnext: [{
-      address: '',
-      port: 443,
-      users: [{ id: '', security: 'auto' }],
-    }],
-  };
+  return { address: '', port: 443, id: '', security: 'auto' };
 }
 
 export function createDefaultVlessOutboundSettings(): VlessOutboundSettings {
@@ -66,9 +61,7 @@ export function createDefaultVlessOutboundSettings(): VlessOutboundSettings {
 }
 
 export function createDefaultTrojanOutboundSettings(): TrojanOutboundSettings {
-  return {
-    servers: [{ address: '', port: 443, password: '' }],
-  };
+  return { address: '', port: 443, password: '' };
 }
 
 // Why: legacy constructor leaves method undefined; the form's Select
@@ -77,26 +70,15 @@ export function createDefaultTrojanOutboundSettings(): TrojanOutboundSettings {
 // (2022-blake3-aes-128-gcm) so the OutboundFormModal renders a coherent
 // initial state instead of an empty Select.
 export function createDefaultShadowsocksOutboundSettings(): ShadowsocksOutboundSettings {
-  return {
-    servers: [{
-      address: '',
-      port: 443,
-      password: '',
-      method: '2022-blake3-aes-128-gcm',
-    }],
-  };
+  return { address: '', port: 443, password: '', method: '2022-blake3-aes-128-gcm' };
 }
 
 export function createDefaultSocksOutboundSettings(): SocksOutboundSettings {
-  return {
-    servers: [{ address: '', port: 1080, users: [] }],
-  };
+  return { address: '', port: 1080 };
 }
 
 export function createDefaultHttpOutboundSettings(): HttpOutboundSettings {
-  return {
-    servers: [{ address: '', port: 8080, users: [] }],
-  };
+  return { address: '', port: 8080 };
 }
 
 interface WireguardOutboundSeed {
@@ -111,11 +93,13 @@ export function createDefaultWireguardOutboundSettings(
     mtu: 1420,
     secretKey,
     address: [],
-    peers: [{
-      publicKey: '',
-      allowedIPs: ['0.0.0.0/0', '::/0'],
-      endpoint: '',
-    }],
+    peers: [
+      {
+        publicKey: '',
+        allowedIPs: ['0.0.0.0/0', '::/0'],
+        endpoint: '',
+      },
+    ],
     noKernelTun: false,
   };
 }
@@ -124,12 +108,17 @@ export function createDefaultHysteriaOutboundSettings(): HysteriaOutboundSetting
   return { address: '', port: 443, version: 2 };
 }
 
+export function createDefaultMasqueOutboundSettings(): MasqueOutboundSettings {
+  return { address: '', port: 443 };
+}
+
 export type AnyOutboundSettings =
   | BlackholeOutboundSettings
   | DNSOutboundSettings
   | FreedomOutboundSettings
   | HttpOutboundSettings
   | HysteriaOutboundSettings
+  | MasqueOutboundSettings
   | LoopbackOutboundSettings
   | ShadowsocksOutboundSettings
   | SocksOutboundSettings
@@ -149,18 +138,33 @@ export type AnyOutboundSettings =
 export function createDefaultOutboundSettings(protocol: string): AnyOutboundSettings | null {
   void RandomUtil;
   switch (protocol) {
-    case 'freedom':     return createDefaultFreedomOutboundSettings();
-    case 'blackhole':   return createDefaultBlackholeOutboundSettings();
-    case 'dns':         return createDefaultDNSOutboundSettings();
-    case 'vmess':       return createDefaultVmessOutboundSettings();
-    case 'vless':       return createDefaultVlessOutboundSettings();
-    case 'trojan':      return createDefaultTrojanOutboundSettings();
-    case 'shadowsocks': return createDefaultShadowsocksOutboundSettings();
-    case 'socks':       return createDefaultSocksOutboundSettings();
-    case 'http':        return createDefaultHttpOutboundSettings();
-    case 'wireguard':   return createDefaultWireguardOutboundSettings();
-    case 'hysteria':    return createDefaultHysteriaOutboundSettings();
-    case 'loopback':    return createDefaultLoopbackOutboundSettings();
-    default:            return null;
+    case 'freedom':
+      return createDefaultFreedomOutboundSettings();
+    case 'blackhole':
+      return createDefaultBlackholeOutboundSettings();
+    case 'dns':
+      return createDefaultDNSOutboundSettings();
+    case 'vmess':
+      return createDefaultVmessOutboundSettings();
+    case 'vless':
+      return createDefaultVlessOutboundSettings();
+    case 'trojan':
+      return createDefaultTrojanOutboundSettings();
+    case 'shadowsocks':
+      return createDefaultShadowsocksOutboundSettings();
+    case 'socks':
+      return createDefaultSocksOutboundSettings();
+    case 'http':
+      return createDefaultHttpOutboundSettings();
+    case 'wireguard':
+      return createDefaultWireguardOutboundSettings();
+    case 'hysteria':
+      return createDefaultHysteriaOutboundSettings();
+    case 'masque':
+      return createDefaultMasqueOutboundSettings();
+    case 'loopback':
+      return createDefaultLoopbackOutboundSettings();
+    default:
+      return null;
   }
 }

@@ -1,4 +1,4 @@
-// Package controller provides HTTP request handlers and controllers for the d-ui web management panel.
+// Package controller provides HTTP request handlers and controllers for the 3x-ui web management panel.
 // It handles routing, authentication, and API endpoints for managing Xray inbounds, settings, and more.
 package controller
 
@@ -9,9 +9,9 @@ import (
 	"github.com/mdaltoon10/D-UI/v3/internal/database"
 	"github.com/mdaltoon10/D-UI/v3/internal/database/model"
 	"github.com/mdaltoon10/D-UI/v3/internal/logger"
+	"github.com/mdaltoon10/D-UI/v3/internal/web/service"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/locale"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/session"
-	"github.com/mdaltoon10/D-UI/v3/internal/web/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -19,22 +19,23 @@ import (
 // BaseController provides common functionality for all controllers, including authentication checks.
 type BaseController struct{}
 
-// checkLogin is a middleware that verifies user authentication and handles unauthorized access.
+// checkLogin aborts anonymous requests. A browser gets the login page at the URL it asked for,
+// so reloading after the login opens that page; a redirect would lose it.
 func (a *BaseController) checkLogin(c *gin.Context) {
-	if !session.IsLogin(c) {
-		if isAjax(c) {
-			pureJsonMsg(c, http.StatusUnauthorized, false, I18nWeb(c, "pages.login.loginAgain"))
-		} else {
-			c.Header("Cache-Control", "no-store")
-			c.Redirect(http.StatusTemporaryRedirect, c.GetString("base_path"))
-		}
-		c.Abort()
+	if session.IsLogin(c) {
 		return
 	}
+	if isAjax(c) {
+		pureJsonMsg(c, http.StatusUnauthorized, false, I18nWeb(c, "pages.login.loginAgain"))
+	} else {
+		serveDistPage(c, http.StatusUnauthorized, "login.html")
+	}
+	c.Abort()
+}
 
-	// Enforce role-based path/base_path alignment
-	if session.IsResellerLogin(c) {
-		resellerId := session.GetLoginReseller(c)
+func (a *BaseController) checkResellerContext(c *gin.Context) {
+	if session.HasResellerSession(c) {
+		resellerId := session.GetResellerSessionID(c)
 		db := database.GetDB()
 		if db != nil {
 			var admin model.ResellerAdmin
@@ -50,7 +51,6 @@ func (a *BaseController) checkLogin(c *gin.Context) {
 					correctBasePath += trimmedMain + "/"
 				}
 				correctBasePath += admin.WebPath + "/"
-
 				currentBasePath := c.GetString("base_path")
 				if currentBasePath != correctBasePath {
 					if isAjax(c) {
@@ -58,8 +58,8 @@ func (a *BaseController) checkLogin(c *gin.Context) {
 					} else {
 						reqPath := c.Request.URL.Path
 						suffix := ""
-						if strings.HasPrefix(reqPath, "/panel") {
-							suffix = strings.TrimPrefix(reqPath, "/panel")
+						if idx := strings.Index(reqPath, "/panel"); idx != -1 {
+							suffix = reqPath[idx+len("/panel"):]
 						}
 						c.Redirect(http.StatusTemporaryRedirect, correctBasePath+"panel"+suffix)
 					}
@@ -68,8 +68,7 @@ func (a *BaseController) checkLogin(c *gin.Context) {
 				}
 			}
 		}
-	} else if session.GetLoginUser(c) != nil {
-		// Master admin - check if they are visiting a reseller path to impersonate them
+	} else if session.GetMasterUser(c) != nil {
 		currentBasePath := c.GetString("base_path")
 		settingService := service.SettingService{}
 		mainBasePath, err := settingService.GetBasePath()
@@ -84,14 +83,12 @@ func (a *BaseController) checkLogin(c *gin.Context) {
 				parts := strings.Split(webPath, "/")
 				webPath = parts[len(parts)-1]
 				if err := db.Where("LOWER(web_path) = LOWER(?)", webPath).First(&admin).Error; err == nil {
-					// Impersonate the reseller for this request
 					c.Set("IMPERSONATE_RESELLER_ID", admin.Id)
 					c.Set("IMPERSONATE_RESELLER_USERNAME", admin.Username)
 				}
 			}
 		}
 	}
-
 	c.Next()
 }
 

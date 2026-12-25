@@ -2,12 +2,14 @@
 // by POST /panel/api/clients/hwids/:email.
 export type ClientHwidInfo = {
   id: number;
+  blocked: boolean;
   firstSeen: number;
   lastSeen: number;
   userAgent: string;
   deviceOs: string;
   osVersion: string;
   deviceModel: string;
+  fingerprint: string;
 };
 
 // normalizeClientHwids accepts the API payload and returns typed entries,

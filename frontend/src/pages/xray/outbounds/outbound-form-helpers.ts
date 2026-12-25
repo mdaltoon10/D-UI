@@ -1,11 +1,11 @@
 import { rawOutboundToFormValues } from '@/lib/xray/outbound-form-adapter';
-import { canEnableReality, canEnableTls } from '@/lib/xray/protocol-capabilities';
+import { MULTIPLEX_PROTOCOLS } from '@/lib/xray/multiplex';
+import { canEnableOutboundTls, canEnableReality } from '@/lib/xray/protocol-capabilities';
 import type { OutboundFormValues } from '@/schemas/forms/outbound-form';
+import { XDriveStreamSettingsSchema } from '@/schemas/protocols/stream/xdrive';
 
-import { MUX_PROTOCOLS } from './outbound-form-constants';
-
-export function isMuxAllowed(protocol: string, flow: string, network: string): boolean {
-  if (!MUX_PROTOCOLS.has(protocol)) return false;
+export function isMultiplexAllowed(protocol: string, flow: string, network: string): boolean {
+  if (!MULTIPLEX_PROTOCOLS.has(protocol)) return false;
   if (protocol === 'vless' && flow) return false;
   if (network === 'xhttp') return false;
   return true;
@@ -21,8 +21,12 @@ export function newStreamSlice(network: string): Record<string, unknown> {
       return {
         network: 'kcp',
         kcpSettings: {
-          mtu: 1350, tti: 20, uplinkCapacity: 5, downlinkCapacity: 20,
-          cwndMultiplier: 1, maxSendingWindow: 2097152,
+          mtu: 1350,
+          tti: 20,
+          uplinkCapacity: 5,
+          downlinkCapacity: 20,
+          cwndMultiplier: 1,
+          maxSendingWindow: 2097152,
         },
       };
     case 'ws':
@@ -44,7 +48,10 @@ export function newStreamSlice(network: string): Record<string, unknown> {
       return {
         network: 'xhttp',
         xhttpSettings: {
-          path: '/', host: '', mode: '', headers: [],
+          path: '/',
+          host: '',
+          mode: '',
+          headers: [],
           xPaddingBytes: '100-1000',
         },
       };
@@ -57,6 +64,10 @@ export function newStreamSlice(network: string): Record<string, unknown> {
           udpIdleTimeout: 60,
         },
       };
+    case 'xdrive':
+      return { network: 'xdrive', xdriveSettings: XDriveStreamSettingsSchema.parse({}) };
+    case 'masque':
+      return { network: 'masque', masqueSettings: {} };
     default:
       return { network: 'tcp', tcpSettings: { header: { type: 'none' } } };
   }
@@ -69,10 +80,21 @@ export function hysteriaStreamSlice(): Record<string, unknown> {
     ...newStreamSlice('hysteria'),
     security: 'tls',
     tlsSettings: {
-      serverName: '', alpn: ['h3'], fingerprint: '',
-      echConfigList: '', verifyPeerCertByName: '', pinnedPeerCertSha256: '',
+      serverName: '',
+      alpn: ['h3'],
+      fingerprint: '',
+      echConfigList: '',
+      verifyPeerCertByName: '',
+      pinnedPeerCertSha256: '',
     },
   };
+}
+
+// MASQUE needs TLS (xray-core refuses it otherwise) and dials HTTP/3 unless the ALPN
+// offers h2 alone, so it starts on h3 like Hysteria.
+export function masqueStreamSlice(): Record<string, unknown> {
+  const { tlsSettings } = hysteriaStreamSlice();
+  return { ...newStreamSlice('masque'), security: 'tls', tlsSettings };
 }
 
 // Network change cascade: swap the per-network sub-key (tcpSettings,
@@ -86,10 +108,17 @@ export function applyNetworkChange(
   next: string,
 ): Record<string, unknown> {
   if (next === 'hysteria') return hysteriaStreamSlice();
+  if (next === 'masque') return masqueStreamSlice();
   const stream = prevStream ?? {};
   const currentSecurity = (stream.security as string) ?? 'none';
-  const stillTls = canEnableTls({ protocol, streamSettings: { network: next, security: currentSecurity } });
-  const stillReality = canEnableReality({ protocol, streamSettings: { network: next, security: currentSecurity } });
+  const stillTls = canEnableOutboundTls({
+    protocol,
+    streamSettings: { network: next, security: currentSecurity },
+  });
+  const stillReality = canEnableReality({
+    protocol,
+    streamSettings: { network: next, security: currentSecurity },
+  });
   const newSecurity =
     currentSecurity === 'tls' && !stillTls
       ? 'none'
@@ -98,7 +127,8 @@ export function applyNetworkChange(
         : currentSecurity;
   const newStream: Record<string, unknown> = { ...newStreamSlice(next), security: newSecurity };
   if (newSecurity === 'tls' && stream.tlsSettings) newStream.tlsSettings = stream.tlsSettings;
-  else if (newSecurity === 'reality' && stream.realitySettings) newStream.realitySettings = stream.realitySettings;
+  else if (newSecurity === 'reality' && stream.realitySettings)
+    newStream.realitySettings = stream.realitySettings;
   return newStream;
 }
 

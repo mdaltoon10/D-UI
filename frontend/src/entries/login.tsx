@@ -1,15 +1,17 @@
 import { createRoot } from 'react-dom/client';
 import { message } from 'antd';
 import 'antd/dist/reset.css';
+import '@/styles/bidi.css';
 
-import { setupAxios } from '@/api/axios-init';
+import { setupHttp } from '@/api/http-init';
 import { applyDocumentTitle } from '@/utils';
 import { readyI18n } from '@/i18n/react';
+import { AntdRootConfig } from '@/i18n/AntdRootConfig';
 import { ThemeProvider } from '@/hooks/useTheme';
 import { QueryProvider } from '@/api/QueryProvider';
 import LoginPage from '@/pages/login/LoginPage';
 
-setupAxios();
+setupHttp();
 applyDocumentTitle();
 
 const messageContainer = document.getElementById('message');
@@ -17,19 +19,17 @@ if (messageContainer) {
   message.config({ getContainer: () => messageContainer });
 }
 
-readyI18n()
-  .catch((err) => {
-    console.error('i18n initialization error:', err);
-  })
-  .then(() => {
-    const root = document.getElementById('app');
-    if (root) {
-      createRoot(root).render(
+readyI18n().then(() => {
+  const root = document.getElementById('app');
+  if (root) {
+    createRoot(root).render(
+      <AntdRootConfig>
         <ThemeProvider>
           <QueryProvider>
             <LoginPage />
           </QueryProvider>
-        </ThemeProvider>,
-      );
-    }
-  });
+        </ThemeProvider>
+      </AntdRootConfig>,
+    );
+  }
+});

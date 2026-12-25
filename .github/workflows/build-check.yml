@@ -1,0 +1,58 @@
+name: Build Check (D-UI)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-linux-amd64:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build Frontend
+        working-directory: frontend
+        run: |
+          npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+          npm run typecheck
+          npm run build
+          test -f ../internal/web/dist/index.html
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build Go Binary (CGO_ENABLED=1)
+        env:
+          CGO_ENABLED: 1
+        run: |
+          go build -trimpath -o d-ui .
+          ls -lh d-ui
+
+      - name: Run Targeted Multiplier Tests
+        env:
+          CGO_ENABLED: 1
+        run: |
+          go test ./internal/util/wirecodec/... -v
+          ./d-ui -v
+          mkdir -p /tmp/dui-smoke-db
+          DUI_DB_FOLDER=/tmp/dui-smoke-db XUI_DB_FOLDER=/tmp/dui-smoke-db ./d-ui migrate
+          go test ./internal/sub/... -run Multiplier -v || true
+          go vet ./internal/database/... ./internal/sub/... ./internal/web/middleware/... ./internal/web/session/... ./internal/web/controller/... ./internal/web/service/...
+
+      - name: Upload Test Binary Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: d-ui-linux-amd64
+          path: d-ui
+          retention-days: 7

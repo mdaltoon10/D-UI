@@ -1,5 +1,5 @@
 // Pure builders for an Xray routing block — balancers, routing rules, and the
-// observatory/burstObservatory health monitors — matching D-UI's schemas
+// observatory/burstObservatory health monitors — matching 3x-ui's schemas
 // (frontend schemas/routing.ts, observatory.ts, xray.ts):
 //   - balancers live under `routing.balancers[]`; rules under `routing.rules[]`.
 //   - `observatory` / `burstObservatory` are TOP-LEVEL (siblings of routing).
@@ -121,7 +121,10 @@ export function buildRouting(input: RoutingInput): Record<string, unknown> {
   if (input.observatory) {
     Object.assign(out, buildObservatory(input.observatory));
   } else if (input.balancers.some((b) => b.strategy === 'leastLoad')) {
-    Object.assign(out, buildObservatory({ mode: 'burst', subjectSelector: uniqueSelectors(input.balancers) }));
+    Object.assign(
+      out,
+      buildObservatory({ mode: 'burst', subjectSelector: uniqueSelectors(input.balancers) }),
+    );
   } else if (input.balancers.some((b) => b.strategy === 'leastPing')) {
     Object.assign(
       out,

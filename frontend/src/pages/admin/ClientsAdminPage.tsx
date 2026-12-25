@@ -65,6 +65,7 @@ interface ResellerAdmin {
   createdAt: number;
   expiryTime: number;
   enable: boolean;
+  inbounds: number[];
   clientsCount: number;
   trafficUsedBytes: number;
 }
@@ -150,7 +151,7 @@ function AdminClientsSubList({
     expireDiff,
     trafficDiff,
     setEnable,
-    getClientSpeed,
+    clientSpeed,
     applyTrafficEvent,
     applyClientStatsEvent,
   } = useClients();
@@ -320,7 +321,7 @@ function AdminClientsSubList({
       cancelText: t('cancel'),
       onOk: async () => {
         try {
-          const res = await delDepleted(adminUsername);
+          const res = await delDepleted();
           const deleted = (res?.obj as any)?.deleted ?? 0;
           messageApi.success(isFa ? `${deleted} کلاینت اتمام‌یافته حذف شد` : `${deleted} depleted clients deleted`);
           fetchClients();
@@ -403,8 +404,8 @@ function AdminClientsSubList({
 
   const clientBucket = useCallback((row: ClientSlim | null | undefined): Bucket | null => {
     if (!row) return null;
-    const traffic = row.traffic || {};
-    const used = (traffic.up || 0) + (traffic.down || 0);
+    const traffic = row.traffic;
+    const used = (traffic?.up || 0) + (traffic?.down || 0);
     const total = row.totalGB || 0;
     const now = Date.now();
     const expired = (row.expiryTime ?? 0) > 0 && (row.expiryTime ?? 0) <= now;
@@ -589,14 +590,14 @@ function AdminClientsSubList({
         };
         return (
           <>
-            {visible.map((id) => chip(id, true))}
+            {visible.map((id: number) => chip(id, true))}
             {overflow.length > 0 && (
               <Popover
                 trigger="click"
                 placement="bottomRight"
                 content={
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 280, maxHeight: 280, overflowY: 'auto' }}>
-                    {overflow.map((id) => chip(id, false))}
+                    {overflow.map((id: number) => chip(id, false))}
                   </div>
                 }
               >
@@ -614,8 +615,7 @@ function AdminClientsSubList({
       key: 'traffic',
       width: 250,
       render: (_v, record) => {
-        const speed = getClientSpeed(record.email);
-        const online = (Array.isArray(onlines) && onlines.includes(record.email)) || speed.speedUp > 0 || speed.speedDown > 0;
+        void clientSpeed[record.email];
         return (
           <ClientTrafficCell
             up={record.traffic?.up}
@@ -623,8 +623,6 @@ function AdminClientsSubList({
             total={record.totalGB}
             enabled={record.enable}
             trafficDiff={trafficDiff}
-            speedUp={online ? speed.speedUp : 0}
-            speedDown={online ? speed.speedDown : 0}
           />
         );
       },
@@ -645,7 +643,7 @@ function AdminClientsSubList({
         </Tooltip>
       ),
     },
-  ], [t, togglingEmail, clientBucket, isOnline, inboundsById, datepicker, trafficDiff, isFa, expiryLabel, onDelete, onEdit, onResetTraffic, onShowInfo, onShowQr, onToggleEnable, getClientSpeed, onlines]);
+  ], [t, togglingEmail, clientBucket, isOnline, inboundsById, datepicker, trafficDiff, isFa, expiryLabel, onDelete, onEdit, onResetTraffic, onShowInfo, onShowQr, onToggleEnable, clientSpeed, onlines]);
 
   return (
     <div style={{ padding: isMobile ? '8px' : '16px', background: 'var(--ant-color-fill-quaternary)', borderRadius: '12px', margin: '8px 0', border: '1px solid var(--ant-color-border-secondary)' }}>
@@ -792,8 +790,7 @@ function AdminClientsSubList({
                     </div>
                   </div>
                   {(() => {
-                    const speed = getClientSpeed(row.email);
-                    const online = (Array.isArray(onlines) && onlines.includes(row.email)) || speed.speedUp > 0 || speed.speedDown > 0;
+                    void clientSpeed[row.email];
                     return (
                       <ClientTrafficCell
                         compact
@@ -802,8 +799,6 @@ function AdminClientsSubList({
                         total={row.totalGB}
                         enabled={row.enable}
                         trafficDiff={trafficDiff}
-                        speedUp={online ? speed.speedUp : 0}
-                        speedDown={online ? speed.speedDown : 0}
                       />
                     );
                   })()}
@@ -916,7 +911,7 @@ export default function ClientsAdminPage() {
 
   // Fetch settings (for subscription URI)
   const fetchSettings = async () => {
-    const res = await HttpUtil.post('/panel/api/setting/defaultSettings', undefined, { silent: true });
+    const res = await HttpUtil.post<{ subURI?: string; subEnable?: boolean }>('/panel/api/setting/defaultSettings', undefined, { silent: true });
     if (res.success && res.obj) {
       if (res.obj.subURI) {
         setSubURI(res.obj.subURI);

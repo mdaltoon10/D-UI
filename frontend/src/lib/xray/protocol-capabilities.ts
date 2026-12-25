@@ -1,6 +1,6 @@
 // Pure-function ports of the legacy Inbound class capability predicates
 // (canEnableTls, canEnableReality, canEnableTlsFlow, canEnableStream,
-// canEnableVisionSeed, isSS2022, isSSMultiUser). Each accepts the minimal
+// canEnableVisionSeed, isSS2022). Each accepts the minimal
 // slice of an InboundFormValues it needs, so the same predicate can be
 // called against a partial-row, a full form value, or a hand-built test
 // fixture without the caller projecting a whole object.
@@ -9,14 +9,22 @@ const TLS_ELIGIBLE_PROTOCOLS = ['vmess', 'vless', 'trojan', 'shadowsocks'];
 const TLS_NETWORKS = ['tcp', 'ws', 'http', 'grpc', 'httpupgrade', 'xhttp'];
 const REALITY_ELIGIBLE_PROTOCOLS = ['vless', 'trojan'];
 const REALITY_NETWORKS = ['tcp', 'http', 'grpc', 'xhttp'];
-const STREAM_PROTOCOLS = ['vmess', 'vless', 'trojan', 'shadowsocks', 'hysteria', 'wireguard', 'tunnel'];
+const STREAM_PROTOCOLS = [
+  'vmess',
+  'vless',
+  'trojan',
+  'shadowsocks',
+  'hysteria',
+  'wireguard',
+  'tunnel',
+  'masque',
+];
 const VISION_FLOW = 'xtls-rprx-vision';
 const SS_2022_PREFIX = '2022';
-const SS_BLAKE3_CHACHA20 = '2022-blake3-chacha20-poly1305';
 
 export interface CapabilityProtocolSlice {
   protocol: string;
-  settings?: { encryption?: string; decryption?: string };
+  settings?: { encryption?: string; decryption?: string; network?: string };
   streamSettings?: { network?: string; security?: string };
 }
 
@@ -29,14 +37,51 @@ export interface CapabilityShadowsocksSlice extends CapabilityProtocolSlice {
 }
 
 export function canEnableTls(values: CapabilityProtocolSlice): boolean {
-  if (values.protocol === 'hysteria') return true;
+  if (values.protocol === 'hysteria' || values.protocol === 'masque') return true;
   if (!TLS_ELIGIBLE_PROTOCOLS.includes(values.protocol)) return false;
   return TLS_NETWORKS.includes(values.streamSettings?.network ?? '');
 }
 
+// An XDRIVE outbound's tlsSettings shape only its HTTPS calls to the storage API (SNI, uTLS
+// fingerprint); xray-core 26.10.10 reads them on the dial side, never on a listener.
+export function canEnableOutboundTls(values: CapabilityProtocolSlice): boolean {
+  if (canEnableTls(values)) return true;
+  return (
+    TLS_ELIGIBLE_PROTOCOLS.includes(values.protocol) && values.streamSettings?.network === 'xdrive'
+  );
+}
+
+// xray-core dials hysteria over QUIC, and masque too unless its ALPN offers h2 without h3
+// (transport/internet/masque/dialer.go usesHTTP2).
+export function dialsOverQuic(network: string | undefined, alpn: readonly string[] = []): boolean {
+  if (network === 'hysteria') return true;
+  return network === 'masque' && !(alpn.includes('h2') && !alpn.includes('h3'));
+}
+
+// Reports whether a TLS target dials a single TCP endpoint for automatic cert probing
+// (conservatively excludes QUIC, XHTTP, and XDRIVE transports).
+export function supportsTcpTlsCertProbe(
+  protocol: string | undefined,
+  network: string | undefined,
+  alpn: readonly string[] = [],
+): boolean {
+  if (!protocol || !network) return false;
+  if (network === 'xhttp' || network === 'xdrive') return false;
+  if (protocol === 'masque' && network !== 'masque') return false;
+  if (dialsOverQuic(protocol, alpn) || dialsOverQuic(network, alpn)) return false;
+  return canEnableTls({ protocol, streamSettings: { network } });
+}
+
 export function canEnableReality(values: CapabilityProtocolSlice): boolean {
+  const network = values.streamSettings?.network ?? '';
+  // Shadowsocks native UDP is a separate transport that REALITY does not wrap.
+  if (values.protocol === 'shadowsocks') {
+    return network === 'tcp' && values.settings?.network === 'tcp';
+  }
+  if (values.protocol === 'vmess')
+    return network === 'tcp' || network === 'grpc' || network === 'xhttp';
   if (!REALITY_ELIGIBLE_PROTOCOLS.includes(values.protocol)) return false;
-  return REALITY_NETWORKS.includes(values.streamSettings?.network ?? '');
+  return REALITY_NETWORKS.includes(network);
 }
 
 // VLESS encryption (vlessenc / ML-KEM) is on when encryption or decryption holds
@@ -49,28 +94,38 @@ function hasVlessEncryption(settings: CapabilityProtocolSlice['settings']): bool
   return isSet(settings?.encryption) || isSet(settings?.decryption);
 }
 
+// xray-core 26.10.17 (#7182) refuses a VLESS flow on XDRIVE, encrypted or not.
 export function canEnableTlsFlow(values: CapabilityProtocolSlice): boolean {
   if (values.protocol !== 'vless') return false;
   const network = values.streamSettings?.network;
   const security = values.streamSettings?.security;
 
+  if (network === 'xdrive') return false;
+
   // Classic XTLS Vision: raw TCP carried over TLS or REALITY.
-  if (network === 'tcp' && (security === 'tls' || security === 'reality')) return true;
+  const normalizedNetwork = network?.toLowerCase();
+  if (
+    (normalizedNetwork === 'tcp' || normalizedNetwork === 'raw') &&
+    (security === 'tls' || security === 'reality')
+  ) {
+    return true;
+  }
 
-  // vlessenc carries Vision over XHTTP without transport TLS.
-  if (network === 'xhttp' && hasVlessEncryption(values.settings)) return true;
-
-  return false;
+  // xray-core runs Vision inside VLESS encryption (encryption.CommonConn) on any transport.
+  return hasVlessEncryption(values.settings);
 }
 
 export function canEnableStream(values: { protocol: string }): boolean {
   return STREAM_PROTOCOLS.includes(values.protocol);
 }
 
-// mtproto is served by an external mtg process, not Xray, so the Xray sniffing
-// block does not apply to it. Every other inbound supports sniffing.
+// mtproto and amneziawg are served by an external process/interface, not
+// Xray, so the Xray sniffing block does not apply to either. Every other
+// inbound supports sniffing.
 export function canEnableSniffing(values: { protocol: string }): boolean {
-  return values.protocol !== 'mtproto';
+  return (
+    values.protocol !== 'mtproto' && values.protocol !== 'amneziawg' && values.protocol !== 'tuic'
+  );
 }
 
 // Vision seed applies only when XTLS Vision (TCP/TLS) flow is selected
@@ -80,15 +135,6 @@ export function canEnableVisionSeed(values: CapabilityVlessSlice): boolean {
   const clients = values.settings?.clients;
   if (!Array.isArray(clients)) return false;
   return clients.some((c) => c?.flow === VISION_FLOW);
-}
-
-// Why: legacy returns true on non-SS protocols too (the method getter
-// resolves to "" and "" !== blake3-chacha20-poly1305). Preserved for
-// parity with the legacy class; in practice the callers all narrow on
-// protocol === shadowsocks before checking.
-export function isSSMultiUser(values: CapabilityShadowsocksSlice): boolean {
-  const method = values.protocol === 'shadowsocks' ? (values.settings?.method ?? '') : '';
-  return method !== SS_BLAKE3_CHACHA20;
 }
 
 export function isSS2022(values: CapabilityShadowsocksSlice): boolean {

@@ -1,6 +1,6 @@
 ---
 title: Reverse Proxy
-description: Put the D-UI panel and subscription behind Nginx or Caddy with Let's Encrypt TLS.
+description: Put the 3x-ui panel and subscription behind Nginx or Caddy with Let's Encrypt TLS.
 icon: Waypoints
 ---
 
@@ -38,7 +38,9 @@ and it just works:
 
 ```text title="Caddyfile"
 panel.example.com {
-    reverse_proxy 127.0.0.1:2053
+    reverse_proxy 127.0.0.1:2053 {
+        header_up X-Real-IP {remote_host}
+    }
 }
 ```
 

@@ -1,6 +1,7 @@
 import { Tag, Tooltip } from 'antd';
 
-import { SizeFormatter } from '@/utils';
+import { useSpeedFormatter } from '@/hooks/useSpeedUnit';
+import { SPEED_TAG_CLASS_NAME, SPEED_TAG_STYLE } from '@/components/utility/speedTagStyle';
 
 import type { InboundSpeedEntry } from './types';
 
@@ -12,26 +13,35 @@ export function isActiveSpeed(speed?: InboundSpeedEntry): speed is InboundSpeedE
 interface InboundSpeedTagProps {
   speed: InboundSpeedEntry;
   withTooltip?: boolean;
+  tableCell?: boolean;
 }
 
 // Blue "↑ up / ↓ down" rate tag, optionally with a stacked breakdown tooltip.
-export function InboundSpeedTag({ speed, withTooltip = false }: InboundSpeedTagProps) {
+export function InboundSpeedTag({
+  speed,
+  withTooltip = false,
+  tableCell = false,
+}: InboundSpeedTagProps) {
+  const formatSpeed = useSpeedFormatter();
   const tag = (
-    <Tag color="blue">
-      ↑ {SizeFormatter.speedFormat(speed.up)}
-      {' / '}
-      ↓ {SizeFormatter.speedFormat(speed.down)}
+    <Tag
+      color="blue"
+      className={tableCell ? SPEED_TAG_CLASS_NAME : undefined}
+      style={tableCell ? SPEED_TAG_STYLE : undefined}
+    >
+      ↑ {formatSpeed(speed.up)}
+      {' / '}↓ {formatSpeed(speed.down)}
     </Tag>
   );
   if (!withTooltip) return tag;
   return (
     <Tooltip
-      title={(
+      title={
         <div>
-          <div>↑ {SizeFormatter.speedFormat(speed.up)}</div>
-          <div>↓ {SizeFormatter.speedFormat(speed.down)}</div>
+          <div>↑ {formatSpeed(speed.up)}</div>
+          <div>↓ {formatSpeed(speed.down)}</div>
         </div>
-      )}
+      }
     >
       {tag}
     </Tooltip>

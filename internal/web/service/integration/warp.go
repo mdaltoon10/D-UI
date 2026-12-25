@@ -3,9 +3,16 @@ package integration
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"time"
@@ -23,9 +30,18 @@ type WarpService struct {
 }
 
 const (
-	warpAPIBase   = "https://api.cloudflareclient.com/v0a4005"
 	warpClientVer = "a-6.30-3596"
 )
+
+// warpAPIBase is the Cloudflare WARP registration API base URL. It is a var
+// (not a const) so integration tests can point it at a mock server.
+var warpAPIBase = "https://api.cloudflareclient.com/v0a4005"
+
+// warpMasqueAPIBase and warpMasqueClientVer are the API revision and client the WARP
+// apps enroll secp256r1 MASQUE keys with; a var so tests can point it at a mock.
+var warpMasqueAPIBase = "https://api.cloudflareclient.com/v0a4471"
+
+const warpMasqueClientVer = "a-6.35-4471"
 
 func (s *WarpService) GetWarpData() (string, error) {
 	return s.GetWarp()
@@ -61,7 +77,7 @@ func (s *WarpService) RegWarp(secretKey string, publicKey string) (string, error
 		"key":   publicKey,
 		"tos":   time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
 		"type":  "PC",
-		"model": "d-ui",
+		"model": "x-ui",
 		"name":  hostName,
 	})
 	if err != nil {
@@ -131,6 +147,119 @@ func (s *WarpService) RegWarp(secretKey string, publicKey string) (string, error
 	return string(result), nil
 }
 
+// RegWarpMasque registers a WARP device of its own and enrolls an ECDSA P-256 key for
+// MASQUE: enrolling replaces a device's WireGuard key, so the stored one stays untouched.
+func (s *WarpService) RegWarpMasque() (string, error) {
+	_, wgPublicKey, err := wireguard.GenerateWireguardKeypair()
+	if err != nil {
+		return "", err
+	}
+	hostName, _ := os.Hostname()
+	regBody, err := json.Marshal(map[string]any{
+		"key":   wgPublicKey,
+		"tos":   time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
+		"type":  "PC",
+		"model": "x-ui",
+		"name":  hostName,
+	})
+	if err != nil {
+		return "", err
+	}
+	var registration struct {
+		ID    string `json:"id"`
+		Token string `json:"token"`
+	}
+	if err := s.doWarpMasqueRequest(http.MethodPost, warpMasqueAPIBase+"/reg", "", regBody, &registration); err != nil {
+		return "", err
+	}
+	if registration.ID == "" || registration.Token == "" {
+		return "", common.NewError("warp masque register: missing 'id' or 'token' in response")
+	}
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	publicDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		return "", err
+	}
+	enrollBody, err := json.Marshal(map[string]string{
+		"key":         base64.StdEncoding.EncodeToString(publicDER),
+		"key_type":    "secp256r1",
+		"tunnel_type": "masque",
+		"name":        hostName,
+	})
+	if err != nil {
+		return "", err
+	}
+	var enrolled struct {
+		Config struct {
+			Interface struct {
+				Addresses struct {
+					V4 string `json:"v4"`
+					V6 string `json:"v6"`
+				} `json:"addresses"`
+			} `json:"interface"`
+			Peers []struct {
+				PublicKey string `json:"public_key"`
+				Endpoint  struct {
+					V4 string `json:"v4"`
+				} `json:"endpoint"`
+			} `json:"peers"`
+		} `json:"config"`
+	}
+	if err := s.doWarpMasqueRequest(http.MethodPatch, warpMasqueAPIBase+"/reg/"+registration.ID, registration.Token, enrollBody, &enrolled); err != nil {
+		return "", err
+	}
+	if len(enrolled.Config.Peers) == 0 || enrolled.Config.Peers[0].PublicKey == "" {
+		return "", common.NewError("warp masque enroll: missing endpoint public key in response")
+	}
+	peer := enrolled.Config.Peers[0]
+	endpoint, _, err := net.SplitHostPort(peer.Endpoint.V4)
+	if err != nil {
+		endpoint = peer.Endpoint.V4
+	}
+	privateDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return "", err
+	}
+	var address []string
+	for _, a := range []string{enrolled.Config.Interface.Addresses.V4, enrolled.Config.Interface.Addresses.V6} {
+		if a != "" {
+			address = append(address, a)
+		}
+	}
+	result, err := json.MarshalIndent(map[string]any{
+		"privateKey": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateDER})),
+		"publicKey":  peer.PublicKey,
+		"address":    address,
+		"endpoint":   endpoint,
+	}, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(result), nil
+}
+
+func (s *WarpService) doWarpMasqueRequest(method, url, token string, body []byte, out any) error {
+	req, err := http.NewRequestWithContext(context.Background(), method, url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("CF-Client-Version", warpMasqueClientVer)
+	req.Header.Set("User-Agent", "WARP for Android")
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	respBody, err := s.doWarpRequest(req)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(respBody, out)
+}
+
 func (s *WarpService) SetWarpLicense(license string) (string, error) {
 	warpData, err := s.loadWarpCreds()
 	if err != nil {
@@ -198,6 +327,23 @@ func (s *WarpService) ChangeWarpIP() (string, error) {
 		return "", err
 	}
 
+	// RegWarp stores the new device's data, which for a fresh registration
+	// carries an empty license_key. Re-apply the old license key to the stored
+	// data BEFORE the remote upgrade attempt, so a failed re-apply can never
+	// delete the saved key.
+	var reapplyWarn error
+	if license, ok := warpDataMap["license_key"]; ok && len(license) >= 26 {
+		if parsed.Data == nil {
+			parsed.Data = make(map[string]string)
+		}
+		parsed.Data["license_key"] = license
+		if stored, err := json.MarshalIndent(parsed.Data, "", "  "); err != nil {
+			return "", err
+		} else if err := s.SetWarp(string(stored)); err != nil {
+			return "", err
+		}
+	}
+
 	xraySvc := service.XraySettingService{}
 	if err := xraySvc.UpdateWarpXraySetting(parsed.Data, parsed.Config); err != nil {
 		return "", err
@@ -205,11 +351,27 @@ func (s *WarpService) ChangeWarpIP() (string, error) {
 
 	if license, ok := warpDataMap["license_key"]; ok && len(license) >= 26 {
 		if _, licErr := s.SetWarpLicense(license); licErr != nil {
-			logger.Warning("ChangeWarpIP: failed to re-apply WARP license: ", licErr)
+			// The key is already preserved in storage above; surface the
+			// remote failure instead of silently downgrading to a free account.
+			reapplyWarn = licErr
+			logger.Warning("ChangeWarpIP: failed to re-apply WARP license (key preserved in storage): ", licErr)
 		}
 	}
 
-	return result, nil
+	// Return the final stored data (with the preserved license key) instead of
+	// RegWarp's snapshot, which always carries an empty license.
+	response := map[string]any{
+		"data":   parsed.Data,
+		"config": parsed.Config,
+	}
+	if reapplyWarn != nil {
+		response["warning"] = fmt.Sprintf("failed to re-apply WARP license: %v", reapplyWarn)
+	}
+	resultJSON, err := json.MarshalIndent(response, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(resultJSON), nil
 }
 
 // loadWarpCreds reads the stored warp JSON and ensures access_token + device_id are set.
@@ -238,7 +400,7 @@ func (s *WarpService) doWarpRequest(req *http.Request) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 	if err != nil {
 		return nil, err
 	}

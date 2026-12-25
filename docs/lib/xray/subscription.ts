@@ -1,4 +1,4 @@
-// Pure builders for D-UI's subscription server: the subscription URLs plus
+// Pure builders for 3x-ui's subscription server: the subscription URLs plus
 // previews of the two body formats — Base64 (newline-joined share links,
 // standard base64) and JSON (Xray client config, one per client). Grounded in
 // internal/sub/{controller,build_urls_test}.go, json_service.go, default.json.
@@ -47,6 +47,7 @@ export interface SubClient {
   serviceName?: string;
   publicKey?: string; // reality
   shortId?: string; // reality
+  supportX25519Mlkem768?: boolean; // reality client compatibility
 }
 
 function normPath(p: string): string {
@@ -77,6 +78,9 @@ function streamParams(c: SubClient): Record<string, string> {
   if (c.serviceName) p.serviceName = c.serviceName;
   if (c.publicKey) p.pbk = c.publicKey;
   if (c.shortId) p.sid = c.shortId;
+  if (c.security === 'reality' && c.publicKey && c.supportX25519Mlkem768 !== false) {
+    p['support-x25519mlkem768'] = 'true';
+  }
   return p;
 }
 
@@ -109,10 +113,17 @@ function shareLink(c: SubClient): string {
         id: c.id ?? '',
         scy: c.vmessSecurity || 'auto',
         net: c.network ?? 'tcp',
-        tls: c.security === 'tls' ? 'tls' : '',
+        tls: c.security === 'tls' || c.security === 'reality' ? c.security : '',
         sni: c.sni ?? '',
         host: c.host ?? '',
-        path: c.path ?? '',
+        path: c.path ?? (c.network === 'grpc' ? c.serviceName : undefined) ?? '',
+        ...(c.security === 'reality'
+          ? {
+              pbk: c.publicKey ?? '',
+              sid: c.shortId ?? '',
+              fp: c.fingerprint ?? '',
+            }
+          : {}),
       });
     case 'ss':
       return buildShadowsocks({
@@ -145,13 +156,20 @@ function subJsonSkeleton(): Record<string, unknown> {
     },
     inbounds: [
       {
+        listen: '127.0.0.1',
         port: 10808,
-        protocol: 'mixed',
+        protocol: 'socks',
         settings: { auth: 'noauth', udp: true, userLevel: 8 },
         sniffing: { destOverride: ['http', 'tls', 'quic', 'fakedns'], enabled: true },
         tag: 'mixed',
       },
-      { port: 10809, protocol: 'http', settings: { userLevel: 8 }, tag: 'http' },
+      {
+        listen: '127.0.0.1',
+        port: 10809,
+        protocol: 'http',
+        settings: { userLevel: 8 },
+        tag: 'http',
+      },
     ],
     log: { loglevel: 'warning' },
     policy: {
@@ -171,7 +189,7 @@ function skeletonOutbounds(): Record<string, unknown>[] {
     {
       tag: 'direct',
       protocol: 'freedom',
-      settings: { domainStrategy: 'AsIs', redirect: '', noises: [] },
+      settings: { redirect: '' },
     },
     { tag: 'block', protocol: 'blackhole', settings: { response: { type: 'http' } } },
   ];
@@ -214,13 +232,15 @@ function proxyOutbound(c: SubClient): Record<string, unknown> {
       };
       break;
     case 'trojan':
-      settings = { servers: [{ address: c.address, port: c.port, password: c.password ?? '', level: 8 }] };
+      settings = { address: c.address, port: c.port, password: c.password ?? '', level: 8 };
       break;
     case 'ss':
       settings = {
-        servers: [
-          { address: c.address, port: c.port, password: c.password ?? '', level: 8, method: c.method || '' },
-        ],
+        address: c.address,
+        port: c.port,
+        password: c.password ?? '',
+        level: 8,
+        method: c.method || '',
       };
       break;
   }
@@ -233,6 +253,8 @@ function proxyOutbound(c: SubClient): Record<string, unknown> {
   };
 }
 
+// Mirrors the one-document-per-client model only; the panel also emits
+// balancer documents (sub_balancers) that are intentionally out of scope here.
 function jsonConfig(c: SubClient): Record<string, unknown> {
   return {
     remarks: c.remark,
@@ -244,6 +266,6 @@ function jsonConfig(c: SubClient): Record<string, unknown> {
 export function buildJsonSubscription(clients: SubClient[]): string {
   if (clients.length === 0) return '';
   const configs = clients.map(jsonConfig);
-  // D-UI returns a single object for one client, an array for several.
+  // 3x-ui returns a single object for one client, an array for several.
   return JSON.stringify(configs.length === 1 ? configs[0] : configs, null, 2);
 }

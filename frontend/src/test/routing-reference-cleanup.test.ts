@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   applyBalancerDeletion,
   applyOutboundDeletion,
+  applyOutboundsDeletion,
   planBalancerDeletion,
   planOutboundDeletion,
+  planOutboundsDeletion,
 } from '@/pages/xray/reference-cleanup';
 import type { XraySettingsValue } from '@/hooks/useXraySetting';
 
@@ -22,7 +24,10 @@ describe('outbound deletion', () => {
   it('drops a rule whose only destination was the deleted outbound', () => {
     const tt = tpl({
       outbounds: [{ tag: 'proxy-us' }],
-      routing: { rules: [{ type: 'field', inboundTag: ['in-443'], outboundTag: 'proxy-us' }], balancers: [] },
+      routing: {
+        rules: [{ type: 'field', inboundTag: ['in-443'], outboundTag: 'proxy-us' }],
+        balancers: [],
+      },
     });
     applyOutboundDeletion(tt, 0);
     expect(tt.routing!.rules).toEqual([]);
@@ -118,7 +123,9 @@ describe('outbound deletion', () => {
     applyOutboundDeletion(tt, 1);
     expect(tt.burstObservatory).toBeUndefined();
     expect((tt.observatory as { subjectSelector: string[] }).subjectSelector).toEqual(['lp-out']);
-    expect(tt.routing!.balancers).toEqual([{ tag: 'lp', selector: ['lp-out'], strategy: { type: 'leastPing' } }]);
+    expect(tt.routing!.balancers).toEqual([
+      { tag: 'lp', selector: ['lp-out'], strategy: { type: 'leastPing' } },
+    ]);
   });
 
   it('cascade-keeps burst observer when leastPing is removed but leastLoad remains', () => {
@@ -138,8 +145,12 @@ describe('outbound deletion', () => {
     expect(impact.burst).toBe(false);
     applyOutboundDeletion(tt, 0);
     expect(tt.observatory).toBeUndefined();
-    expect((tt.burstObservatory as { subjectSelector: string[] }).subjectSelector).toEqual(['ll-out']);
-    expect(tt.routing!.balancers).toEqual([{ tag: 'll', selector: ['ll-out'], strategy: { type: 'leastLoad' } }]);
+    expect((tt.burstObservatory as { subjectSelector: string[] }).subjectSelector).toEqual([
+      'll-out',
+    ]);
+    expect(tt.routing!.balancers).toEqual([
+      { tag: 'll', selector: ['ll-out'], strategy: { type: 'leastLoad' } },
+    ]);
   });
 
   it('clears a fallbackTag and a dialerProxy pointing at the deleted outbound', () => {
@@ -231,7 +242,12 @@ describe('outbound deletion', () => {
 
   it('removes a referenced outbound with no rules and reports an empty impact', () => {
     const tt = tpl({ outbounds: [{ tag: 'lonely' }], routing: { rules: [], balancers: [] } });
-    expect(planOutboundDeletion(tt, 0)).toEqual({ rules: [], balancers: [], observatory: false, burst: false });
+    expect(planOutboundDeletion(tt, 0)).toEqual({
+      rules: [],
+      balancers: [],
+      observatory: false,
+      burst: false,
+    });
     applyOutboundDeletion(tt, 0);
     expect(tt.outbounds).toEqual([]);
   });
@@ -239,7 +255,10 @@ describe('outbound deletion', () => {
   it('uses ruleTag as the impact label when present', () => {
     const tt = tpl({
       outbounds: [{ tag: 'x' }],
-      routing: { rules: [{ type: 'field', ruleTag: 'block-ads', outboundTag: 'x' }], balancers: [] },
+      routing: {
+        rules: [{ type: 'field', ruleTag: 'block-ads', outboundTag: 'x' }],
+        balancers: [],
+      },
     });
     expect(planOutboundDeletion(tt, 0).rules[0].label).toBe('block-ads');
   });
@@ -275,7 +294,9 @@ describe('outbound deletion', () => {
     const planned = make();
     const applied = make();
     const total = planned.routing!.rules!.length;
-    const removed = planOutboundDeletion(planned, 0).rules.filter((r) => r.fate === 'removed').length;
+    const removed = planOutboundDeletion(planned, 0).rules.filter(
+      (r) => r.fate === 'removed',
+    ).length;
     applyOutboundDeletion(applied, 0);
     expect(applied.routing!.rules!.length).toBe(total - removed);
   });
@@ -284,7 +305,10 @@ describe('outbound deletion', () => {
 describe('balancer deletion', () => {
   it('drops a rule whose only destination was the deleted balancer', () => {
     const tt = tpl({
-      routing: { rules: [{ type: 'field', inboundTag: ['in'], balancerTag: 'pool' }], balancers: [{ tag: 'pool', selector: ['a'] }] },
+      routing: {
+        rules: [{ type: 'field', inboundTag: ['in'], balancerTag: 'pool' }],
+        balancers: [{ tag: 'pool', selector: ['a'] }],
+      },
     });
     applyBalancerDeletion(tt, 0);
     expect(tt.routing!.balancers).toEqual([]);
@@ -293,7 +317,10 @@ describe('balancer deletion', () => {
 
   it('keeps a rule that still has an outbound, dropping only the dead balancerTag', () => {
     const tt = tpl({
-      routing: { rules: [{ type: 'field', outboundTag: 'direct', balancerTag: 'pool' }], balancers: [{ tag: 'pool', selector: ['a'] }] },
+      routing: {
+        rules: [{ type: 'field', outboundTag: 'direct', balancerTag: 'pool' }],
+        balancers: [{ tag: 'pool', selector: ['a'] }],
+      },
     });
     applyBalancerDeletion(tt, 0);
     expect(tt.routing!.rules).toHaveLength(1);
@@ -303,7 +330,10 @@ describe('balancer deletion', () => {
 
   it('reports and removes the observer when deleting the last leastPing balancer', () => {
     const tt = tpl({
-      routing: { rules: [], balancers: [{ tag: 'b1', selector: ['a'], strategy: { type: 'leastPing' } }] },
+      routing: {
+        rules: [],
+        balancers: [{ tag: 'b1', selector: ['a'], strategy: { type: 'leastPing' } }],
+      },
       observatory: { subjectSelector: ['a'] },
     });
     expect(planBalancerDeletion(tt, 0).observatory).toBe(true);
@@ -314,7 +344,10 @@ describe('balancer deletion', () => {
 
   it('reports and removes the burst observer when deleting the last leastLoad balancer', () => {
     const tt = tpl({
-      routing: { rules: [], balancers: [{ tag: 'll', selector: ['a'], strategy: { type: 'leastLoad' } }] },
+      routing: {
+        rules: [],
+        balancers: [{ tag: 'll', selector: ['a'], strategy: { type: 'leastLoad' } }],
+      },
       burstObservatory: { subjectSelector: ['a'] },
     });
     expect(planBalancerDeletion(tt, 0).burst).toBe(true);
@@ -351,7 +384,9 @@ describe('balancer deletion', () => {
     applyBalancerDeletion(tt, 1);
     expect(tt.burstObservatory).toBeUndefined();
     expect((tt.observatory as { subjectSelector: string[] }).subjectSelector).toEqual(['lp-out']);
-    expect(tt.routing!.balancers).toEqual([{ tag: 'lp', selector: ['lp-out'], strategy: { type: 'leastPing' } }]);
+    expect(tt.routing!.balancers).toEqual([
+      { tag: 'lp', selector: ['lp-out'], strategy: { type: 'leastPing' } },
+    ]);
   });
 
   it('keeps burst observer when deleting leastPing but a burst-required balancer remains', () => {
@@ -370,16 +405,121 @@ describe('balancer deletion', () => {
     expect(impact.observatory).toBe(false);
     applyBalancerDeletion(tt, 0);
     expect(tt.observatory).toBeUndefined();
-    expect((tt.burstObservatory as { subjectSelector: string[] }).subjectSelector).toEqual(['ll-out']);
-    expect(tt.routing!.balancers).toEqual([{ tag: 'll', selector: ['ll-out'], strategy: { type: 'leastLoad' } }]);
+    expect((tt.burstObservatory as { subjectSelector: string[] }).subjectSelector).toEqual([
+      'll-out',
+    ]);
+    expect(tt.routing!.balancers).toEqual([
+      { tag: 'll', selector: ['ll-out'], strategy: { type: 'leastLoad' } },
+    ]);
   });
 
   it('does not report rules when the deleted balancer is unreferenced', () => {
     const tt = tpl({
-      routing: { rules: [{ type: 'field', inboundTag: ['in'], outboundTag: 'direct' }], balancers: [{ tag: 'pool', selector: ['a'] }] },
+      routing: {
+        rules: [{ type: 'field', inboundTag: ['in'], outboundTag: 'direct' }],
+        balancers: [{ tag: 'pool', selector: ['a'] }],
+      },
     });
     expect(planBalancerDeletion(tt, 0).rules).toEqual([]);
     applyBalancerDeletion(tt, 0);
     expect(tt.routing!.rules).toHaveLength(1);
+  });
+});
+
+describe('deleting several outbounds at once', () => {
+  it('removes every selected outbound and repairs the rules that used them', () => {
+    const tt = tpl({
+      outbounds: [{ tag: 'a' }, { tag: 'b' }, { tag: 'c' }],
+      routing: {
+        rules: [
+          { type: 'field', outboundTag: 'a' },
+          { type: 'field', outboundTag: 'b' },
+          { type: 'field', outboundTag: 'c' },
+        ],
+        balancers: [],
+      },
+    });
+    const impact = planOutboundsDeletion(tt, [0, 2]);
+    expect(impact.rules.map((r) => r.index)).toEqual([0, 2]);
+    applyOutboundsDeletion(tt, [0, 2]);
+    expect(tt.outbounds).toEqual([{ tag: 'b' }]);
+    expect(tt.routing!.rules).toEqual([{ type: 'field', outboundTag: 'b' }]);
+  });
+
+  it('removes a balancer only when every one of its targets is deleted together', () => {
+    const make = () =>
+      tpl({
+        outbounds: [{ tag: 'a' }, { tag: 'b' }, { tag: 'c' }],
+        routing: {
+          rules: [{ type: 'field', balancerTag: 'pool' }],
+          balancers: [{ tag: 'pool', selector: ['a', 'b'] }],
+        },
+      });
+
+    const partial = make();
+    expect(planOutboundsDeletion(partial, [0]).balancers).toEqual([]);
+    applyOutboundsDeletion(partial, [0]);
+    expect(partial.routing!.balancers).toEqual([{ tag: 'pool', selector: ['b'] }]);
+
+    const both = make();
+    expect(planOutboundsDeletion(both, [0, 1]).balancers).toEqual([
+      { tag: 'pool', reason: 'selectorEmptied' },
+    ]);
+    applyOutboundsDeletion(both, [0, 1]);
+    expect(both.routing!.balancers).toEqual([]);
+    expect(both.routing!.rules).toEqual([]);
+    expect(both.outbounds).toEqual([{ tag: 'c' }]);
+  });
+
+  it('clears fallbackTag and dialerProxy for every outbound deleted together', () => {
+    const tt = tpl({
+      outbounds: [
+        { tag: 'a' },
+        { tag: 'b' },
+        { tag: 'chain-a', streamSettings: { sockopt: { dialerProxy: 'a' } } },
+        { tag: 'chain-b', streamSettings: { sockopt: { dialerProxy: 'b' } } },
+      ],
+      routing: {
+        rules: [],
+        balancers: [{ tag: 'pool', selector: ['a', 'b', 'keep'], fallbackTag: 'a' }],
+      },
+    });
+    applyOutboundsDeletion(tt, [0, 1]);
+    expect(tt.routing!.balancers![0].selector).toEqual(['keep']);
+    expect(tt.routing!.balancers![0].fallbackTag).toBe('');
+    expect(dialerProxyOf(tt, 'chain-a')).toBeUndefined();
+    expect(dialerProxyOf(tt, 'chain-b')).toBeUndefined();
+  });
+
+  it('removes both observers when multiple deletions empty every balancer', () => {
+    const tt = tpl({
+      outbounds: [{ tag: 'lp-out' }, { tag: 'll-out' }],
+      routing: {
+        rules: [],
+        balancers: [
+          { tag: 'lp', selector: ['lp-out'], strategy: { type: 'leastPing' } },
+          { tag: 'll', selector: ['ll-out'], strategy: { type: 'leastLoad' } },
+        ],
+      },
+      observatory: { subjectSelector: ['lp-out', 'll-out'] },
+      burstObservatory: { subjectSelector: ['lp-out', 'll-out'] },
+    });
+    const impact = planOutboundsDeletion(tt, [0, 1]);
+    expect(impact.balancers.map((b) => b.tag)).toEqual(['lp', 'll']);
+    expect(impact.observatory).toBe(true);
+    expect(impact.burst).toBe(true);
+    applyOutboundsDeletion(tt, [0, 1]);
+    expect(tt.observatory).toBeUndefined();
+    expect(tt.burstObservatory).toBeUndefined();
+    expect(tt.routing!.balancers).toEqual([]);
+  });
+
+  it('drops untagged outbounds by position without shifting the others', () => {
+    const tt = tpl({
+      outbounds: [{ protocol: 'freedom' }, { tag: 'a' }, { protocol: 'blackhole' }, { tag: 'b' }],
+      routing: { rules: [], balancers: [] },
+    });
+    applyOutboundsDeletion(tt, [0, 2, 3]);
+    expect(tt.outbounds).toEqual([{ tag: 'a' }]);
   });
 });

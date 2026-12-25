@@ -4,6 +4,7 @@ import (
 	"encoding/gob"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/mdaltoon10/D-UI/v3/internal/database"
 	"github.com/mdaltoon10/D-UI/v3/internal/database/model"
@@ -28,7 +29,6 @@ func SetMasterBasePath(path string) {
 }
 
 func getContextKey(c *gin.Context, key string) string {
-	// For master admin keys, always use the main panel's base path context
 	if key == loginUserKey || key == loginEpochKey {
 		bp := masterBasePath
 		if bp == "" || bp == "/" {
@@ -36,9 +36,6 @@ func getContextKey(c *gin.Context, key string) string {
 		}
 		return key + "_" + bp
 	}
-
-	// For reseller specific keys, isolate them based on the current request's base_path
-	// which allows different resellers to have independent sessions even on the same domain.
 	bp := c.GetString("base_path")
 	if bp == "" || bp == "/" {
 		bp = masterBasePath
@@ -47,6 +44,109 @@ func getContextKey(c *gin.Context, key string) string {
 		return key
 	}
 	return key + "_" + bp
+}
+
+const (
+	loginResellerKey         = "LOGIN_RESELLER"
+	loginResellerUsernameKey = "LOGIN_RESELLER_USERNAME"
+)
+
+func GetLoginReseller(c *gin.Context) string {
+	if impersonateID, ok := c.Get("IMPERSONATE_RESELLER_ID"); ok {
+		if str, ok := impersonateID.(string); ok {
+			return str
+		}
+	}
+	s := sessions.Default(c)
+	obj := s.Get(getContextKey(c, loginResellerKey))
+	if obj == nil {
+		return ""
+	}
+	switch v := obj.(type) {
+	case string:
+		return v
+	case int:
+		return strconv.Itoa(v)
+	case int64:
+		return strconv.FormatInt(v, 10)
+	}
+	return ""
+}
+
+func GetResellerSessionID(c *gin.Context) string {
+	s := sessions.Default(c)
+	obj := s.Get(getContextKey(c, loginResellerKey))
+	if obj == nil {
+		return ""
+	}
+	switch v := obj.(type) {
+	case string:
+		return v
+	case int:
+		return strconv.Itoa(v)
+	case int64:
+		return strconv.FormatInt(v, 10)
+	}
+	return ""
+}
+
+func HasResellerSession(c *gin.Context) bool {
+	return GetResellerSessionID(c) != ""
+}
+
+func IsResellerLogin(c *gin.Context) bool {
+	return GetLoginReseller(c) != ""
+}
+
+func GetLoginResellerUsername(c *gin.Context) string {
+	if id := GetLoginReseller(c); id != "" {
+		if db := database.GetDB(); db != nil {
+			var admin model.ResellerAdmin
+			if err := db.Select("username").Where("id = ?", id).First(&admin).Error; err == nil && admin.Username != "" {
+				return admin.Username
+			}
+		}
+	}
+	if impersonateUser, ok := c.Get("IMPERSONATE_RESELLER_USERNAME"); ok {
+		if str, ok := impersonateUser.(string); ok {
+			return str
+		}
+	}
+	s := sessions.Default(c)
+	if obj := s.Get(getContextKey(c, loginResellerUsernameKey)); obj != nil {
+		if str, ok := obj.(string); ok && str != "" {
+			return str
+		}
+	}
+	if obj := s.Get(loginResellerUsernameKey); obj != nil {
+		if str, ok := obj.(string); ok && str != "" {
+			return str
+		}
+	}
+	return ""
+}
+
+func SetLoginReseller(c *gin.Context, id string, username string) error {
+	s := sessions.Default(c)
+	s.Set(getContextKey(c, loginResellerKey), id)
+	s.Set(getContextKey(c, loginResellerUsernameKey), username)
+	return s.Save()
+}
+
+func ClearAdminSession(c *gin.Context) error {
+	s := sessions.Default(c)
+	s.Delete(getContextKey(c, loginUserKey))
+	s.Delete(getContextKey(c, loginEpochKey))
+	return s.Save()
+}
+
+func ClearResellerSession(c *gin.Context) error {
+	s := sessions.Default(c)
+	s.Delete(getContextKey(c, loginResellerKey))
+	s.Delete(getContextKey(c, loginResellerUsernameKey))
+	s.Delete(loginResellerKey)
+	s.Delete(loginResellerUsernameKey)
+	return s.Save()
 }
 
 func init() {
@@ -58,6 +158,9 @@ func SetLoginUser(c *gin.Context, user *model.User) error {
 		return nil
 	}
 	s := sessions.Default(c)
+	// Anyone can mint the anonymous session this request carried and plant it in a browser,
+	// so nothing in it, the CSRF token above all, outlives the privilege change.
+	s.Clear()
 	s.Set(getContextKey(c, loginUserKey), user.Id)
 	s.Set(getContextKey(c, loginEpochKey), user.LoginEpoch)
 	return s.Save()
@@ -70,22 +173,46 @@ func SetAPIAuthUser(c *gin.Context, user *model.User) {
 	c.Set(apiAuthUserKey, user)
 }
 
+// GetMasterUser returns the authenticated master admin from the session cookie
+// regardless of whether the request targets a reseller path.
+func GetMasterUser(c *gin.Context) *model.User {
+	if v, ok := c.Get(apiAuthUserKey); ok {
+		if u, ok2 := v.(*model.User); ok2 {
+			return u
+		}
+	}
+	s := sessions.Default(c)
+	obj := s.Get(getContextKey(c, loginUserKey))
+	if obj == nil {
+		return nil
+	}
+	userID, ok := sessionUserID(obj)
+	if !ok {
+		return nil
+	}
+	user, err := getUserByID(userID)
+	if err != nil {
+		return nil
+	}
+	if !sessionEpochMatches(s.Get(getContextKey(c, loginEpochKey)), user.LoginEpoch) {
+		return nil
+	}
+	return user
+}
+
 func GetLoginUser(c *gin.Context) *model.User {
 	if v, ok := c.Get(apiAuthUserKey); ok {
 		if u, ok2 := v.(*model.User); ok2 {
 			return u
 		}
 	}
-	
 	s := sessions.Default(c)
 	if c.GetBool("is_reseller") || IsResellerLogin(c) {
-		resellerId := GetLoginReseller(c)
-		if resellerId != "" {
-			return &model.User{Id: 1, Username: "reseller"} // fake user with Id=1 so they can access inbounds
+		if GetLoginReseller(c) != "" {
+			return &model.User{Id: 1, Username: "reseller"}
 		}
 		return nil
 	}
-	
 	obj := s.Get(getContextKey(c, loginUserKey))
 	if obj == nil {
 		return nil
@@ -145,8 +272,11 @@ func sessionEpochMatches(cookieVal any, userEpoch int64) bool {
 }
 
 func IsLogin(c *gin.Context) bool {
-	if c.GetBool("is_reseller") || IsResellerLogin(c) {
-		return IsResellerLogin(c)
+	if HasResellerSession(c) {
+		return true
+	}
+	if c.GetBool("is_reseller") {
+		return IsResellerLogin(c) || GetMasterUser(c) != nil
 	}
 	return GetLoginUser(c) != nil
 }
@@ -200,101 +330,35 @@ func getUserByID(id int) (*model.User, error) {
 	return user, nil
 }
 
-func ClearAdminSession(c *gin.Context) error {
-	s := sessions.Default(c)
-	s.Delete(getContextKey(c, loginUserKey))
-	s.Delete(getContextKey(c, loginEpochKey))
-	return s.Save()
-}
-
-func ClearResellerSession(c *gin.Context) error {
-	s := sessions.Default(c)
-	s.Delete(getContextKey(c, loginResellerKey))
-	s.Delete(getContextKey(c, loginResellerUsernameKey))
-	s.Delete(loginResellerKey)
-	s.Delete(loginResellerUsernameKey)
-	return s.Save()
-}
-
 func ClearSession(c *gin.Context) error {
 	s := sessions.Default(c)
-	s.Delete(getContextKey(c, loginUserKey))
-	s.Delete(getContextKey(c, loginEpochKey))
-	s.Delete(getContextKey(c, loginResellerKey))
-	s.Delete(getContextKey(c, loginResellerUsernameKey))
-	s.Delete(loginResellerKey)
-	s.Delete(loginResellerUsernameKey)
-	return s.Save()
-}
-
-const (
-	loginResellerKey = "LOGIN_RESELLER"
-)
-
-func GetLoginReseller(c *gin.Context) string {
-	if impersonateID, ok := c.Get("IMPERSONATE_RESELLER_ID"); ok {
-		if str, ok := impersonateID.(string); ok {
-			return str
-		}
+	s.Clear()
+	cookiePath := c.GetString("base_path")
+	if cookiePath == "" {
+		cookiePath = "/"
 	}
-
-	s := sessions.Default(c)
-	obj := s.Get(getContextKey(c, loginResellerKey))
-	if obj == nil {
-		obj = s.Get(loginResellerKey)
+	secure := c.Request.TLS != nil
+	s.Options(sessions.Options{
+		Path:     cookiePath,
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+	})
+	if err := s.Save(); err != nil {
+		return err
 	}
-	if obj == nil {
-		return ""
+	if cookiePath != "/" {
+		http.SetCookie(c.Writer, &http.Cookie{
+			Name:     sessionCookieName,
+			Value:    "",
+			Path:     "/",
+			MaxAge:   -1,
+			Expires:  time.Unix(0, 0),
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteLaxMode,
+		})
 	}
-	if str, ok := obj.(string); ok {
-		return str
-	}
-	switch v := obj.(type) {
-	case int:
-		return strconv.Itoa(v)
-	case int64:
-		return strconv.FormatInt(v, 10)
-	case int32:
-		return strconv.FormatInt(int64(v), 10)
-	case float64:
-		return strconv.FormatInt(int64(v), 10)
-	}
-	return ""
-}
-
-func IsResellerLogin(c *gin.Context) bool {
-	return GetLoginReseller(c) != ""
-}
-
-const loginResellerUsernameKey = "LOGIN_RESELLER_USERNAME"
-
-func GetLoginResellerUsername(c *gin.Context) string {
-	if impersonateUser, ok := c.Get("IMPERSONATE_RESELLER_USERNAME"); ok {
-		if str, ok := impersonateUser.(string); ok {
-			return str
-		}
-	}
-
-	s := sessions.Default(c)
-	obj := s.Get(getContextKey(c, loginResellerUsernameKey))
-	if obj != nil {
-		if str, ok := obj.(string); ok && str != "" {
-			return str
-		}
-	}
-	obj = s.Get(loginResellerUsernameKey)
-	if obj != nil {
-		if str, ok := obj.(string); ok && str != "" {
-			return str
-		}
-	}
-	return ""
-}
-
-
-func SetLoginReseller(c *gin.Context, id string, username string) error {
-	s := sessions.Default(c)
-	s.Set(getContextKey(c, loginResellerKey), id)
-	s.Set(getContextKey(c, loginResellerUsernameKey), username)
-	return s.Save()
+	return nil
 }

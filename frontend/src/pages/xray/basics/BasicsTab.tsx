@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { onNumber } from '@/utils/onNumber';
 import { useTranslation } from 'react-i18next';
 import { Alert, Button, Input, InputNumber, Modal, Select, Space, Switch, Tabs } from 'antd';
 import {
@@ -15,7 +16,6 @@ import { SettingListItem } from '@/components/ui';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { catTabLabel } from '@/pages/settings/catTabLabel';
 import type { XraySettingsValue, SetTemplate } from '@/hooks/useXraySetting';
-import './BasicsTab.css';
 
 import {
   ACCESS_LOG,
@@ -24,6 +24,13 @@ import {
   MASK_ADDRESS,
   ROUTING_DOMAIN_STRATEGIES,
 } from './constants';
+import {
+  directFreedomStrategy,
+  ensureDirectFreedomOutbound,
+  isDirectFreedomOutbound,
+  isDirectTagTaken,
+  setDirectFreedomStrategy,
+} from './helpers';
 
 interface BasicsTabProps {
   templateSettings: XraySettingsValue | null;
@@ -57,38 +64,44 @@ export default function BasicsTab({
   );
 
   const setLevel0 = useCallback(
-    (field: string, value: number | null) => mutate((tt) => {
-      if (!tt.policy) tt.policy = {};
-      if (!tt.policy.levels) tt.policy.levels = {};
-      if (!tt.policy.levels['0']) tt.policy.levels['0'] = {};
-      if (value === null || value === undefined) {
-        delete tt.policy.levels['0'][field];
-      } else {
-        tt.policy.levels['0'][field] = value;
-      }
-    }),
+    (field: string, value: number | null) =>
+      mutate((tt) => {
+        if (!tt.policy) tt.policy = {};
+        if (!tt.policy.levels) tt.policy.levels = {};
+        if (!tt.policy.levels['0']) tt.policy.levels['0'] = {};
+        if (value === null || value === undefined) {
+          delete tt.policy.levels['0'][field];
+        } else {
+          tt.policy.levels['0'][field] = value;
+        }
+      }),
     [mutate],
   );
 
-  const metricsCfg = (templateSettings as { metrics?: { tag?: string; listen?: string } } | null)?.metrics;
+  const metricsCfg = (templateSettings as { metrics?: { tag?: string; listen?: string } } | null)
+    ?.metrics;
 
   const setMetrics = useCallback(
-    (field: 'tag' | 'listen', value: string) => mutate((tt) => {
-      const node = tt as { metrics?: { tag?: string; listen?: string }; stats?: Record<string, unknown> };
-      const m: { tag?: string; listen?: string } = { ...(node.metrics ?? {}) };
-      if (value.trim() === '') {
-        delete m[field];
-      } else {
-        m[field] = value.trim();
-      }
-      if (!m.listen && !m.tag) {
-        delete node.metrics;
-      } else {
-        node.metrics = m;
-        // xray-core's metrics handler needs a stats object to populate.
-        if (!node.stats) node.stats = {};
-      }
-    }),
+    (field: 'tag' | 'listen', value: string) =>
+      mutate((tt) => {
+        const node = tt as {
+          metrics?: { tag?: string; listen?: string };
+          stats?: Record<string, unknown>;
+        };
+        const m: { tag?: string; listen?: string } = { ...(node.metrics ?? {}) };
+        if (value.trim() === '') {
+          delete m[field];
+        } else {
+          m[field] = value.trim();
+        }
+        if (!m.listen && !m.tag) {
+          delete node.metrics;
+        } else {
+          node.metrics = m;
+          // xray-core's metrics handler needs a stats object to populate.
+          if (!node.stats) node.stats = {};
+        }
+      }),
     [mutate],
   );
 
@@ -102,32 +115,27 @@ export default function BasicsTab({
     });
   }
 
-  const freedomStrategy =
-    (templateSettings?.outbounds?.find((o) => o?.protocol === 'freedom' && o?.tag === 'direct')?.settings as
-      | { domainStrategy?: string }
-      | undefined)?.domainStrategy ?? 'AsIs';
+  const freedomStrategy = directFreedomStrategy(templateSettings);
 
-  const directFreedomOutbound = templateSettings?.outbounds?.find(
-    (o) => o?.protocol === 'freedom' && o?.tag === 'direct',
+  const directFreedomOutbound = templateSettings?.outbounds?.find((o) =>
+    isDirectFreedomOutbound(o),
   );
+  const directTagTaken = isDirectTagTaken(templateSettings);
   const directHappyEyeballs = (() => {
-    const sockopt = (directFreedomOutbound?.streamSettings as { sockopt?: { happyEyeballs?: unknown } } | undefined)
-      ?.sockopt;
+    const sockopt = (
+      directFreedomOutbound?.streamSettings as { sockopt?: { happyEyeballs?: unknown } } | undefined
+    )?.sockopt;
     const raw = sockopt?.happyEyeballs;
     if (raw == null || typeof raw !== 'object') return null;
-    return HappyEyeballsSchema.parse(raw);
+    const parsed = HappyEyeballsSchema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
   })();
 
   const setDirectHappyEyeballs = useCallback(
     (next: ReturnType<typeof HappyEyeballsSchema.parse> | null) => {
       mutate((tt) => {
-        if (!tt.outbounds) tt.outbounds = [];
-        let idx = tt.outbounds.findIndex((o) => o?.protocol === 'freedom' && o?.tag === 'direct');
-        if (idx < 0) {
-          tt.outbounds.push({ protocol: 'freedom', tag: 'direct', settings: {} });
-          idx = tt.outbounds.length - 1;
-        }
-        const ob = tt.outbounds[idx];
+        const ob = ensureDirectFreedomOutbound(tt);
+        if (!ob) return;
         const stream = (ob.streamSettings ?? {}) as Record<string, unknown>;
         const sockopt = (stream.sockopt ?? {}) as Record<string, unknown>;
         if (next == null) {
@@ -151,6 +159,7 @@ export default function BasicsTab({
   );
 
   const routingStrategy = templateSettings?.routing?.domainStrategy ?? 'AsIs';
+  const routingScript = templateSettings?.routing?.script ?? '';
   const log = (templateSettings?.log || {}) as Record<string, unknown>;
   const policy = (templateSettings?.policy?.system || {}) as Record<string, boolean>;
   const level0 = (templateSettings?.policy?.levels?.['0'] || {}) as Record<string, unknown>;
@@ -158,7 +167,7 @@ export default function BasicsTab({
   const items = [
     {
       key: '1',
-      label: catTabLabel(<SettingOutlined />, t('pages.xray.generalConfigs'), isMobile),
+      label: catTabLabel(<SettingOutlined aria-hidden />, t('pages.xray.generalConfigs'), isMobile),
       children: (
         <>
           <Alert
@@ -174,19 +183,10 @@ export default function BasicsTab({
             control={
               <Select
                 value={freedomStrategy}
+                disabled={directTagTaken}
                 style={{ width: '100%' }}
                 options={OutboundDomainStrategies.map((s) => ({ value: s, label: s }))}
-                onChange={(next) => mutate((tt) => {
-                  if (!tt.outbounds) tt.outbounds = [];
-                  const idx = tt.outbounds.findIndex((o) => o?.protocol === 'freedom' && o?.tag === 'direct');
-                  if (idx < 0) {
-                    tt.outbounds.push({ protocol: 'freedom', tag: 'direct', settings: { domainStrategy: next } });
-                  } else {
-                    const ob = tt.outbounds[idx];
-                    ob.settings = (ob.settings || {}) as Record<string, unknown>;
-                    (ob.settings as Record<string, unknown>).domainStrategy = next;
-                  }
-                })}
+                onChange={(next) => mutate((tt) => setDirectFreedomStrategy(tt, next))}
               />
             }
           />
@@ -197,6 +197,7 @@ export default function BasicsTab({
             control={
               <Switch
                 checked={directHappyEyeballs != null}
+                disabled={directTagTaken}
                 onChange={(checked) => {
                   setDirectHappyEyeballs(checked ? HappyEyeballsSchema.parse({}) : null);
                 }}
@@ -215,10 +216,12 @@ export default function BasicsTab({
                     style={{ width: '100%' }}
                     value={directHappyEyeballs.tryDelayMs}
                     placeholder="150"
-                    onChange={(v) => setDirectHappyEyeballs({
-                      ...directHappyEyeballs,
-                      tryDelayMs: typeof v === 'number' ? v : 0,
-                    })}
+                    onChange={onNumber((v) =>
+                      setDirectHappyEyeballs({
+                        ...directHappyEyeballs,
+                        tryDelayMs: v,
+                      }),
+                    )}
                   />
                 }
               />
@@ -228,10 +231,12 @@ export default function BasicsTab({
                 control={
                   <Switch
                     checked={directHappyEyeballs.prioritizeIPv6}
-                    onChange={(checked) => setDirectHappyEyeballs({
-                      ...directHappyEyeballs,
-                      prioritizeIPv6: checked,
-                    })}
+                    onChange={(checked) =>
+                      setDirectHappyEyeballs({
+                        ...directHappyEyeballs,
+                        prioritizeIPv6: checked,
+                      })
+                    }
                   />
                 }
               />
@@ -246,9 +251,30 @@ export default function BasicsTab({
                 value={routingStrategy}
                 style={{ width: '100%' }}
                 options={ROUTING_DOMAIN_STRATEGIES.map((s) => ({ value: s, label: s }))}
-                onChange={(next) => mutate((tt) => {
-                  if (tt.routing) tt.routing.domainStrategy = next;
-                })}
+                onChange={(next) =>
+                  mutate((tt) => {
+                    if (tt.routing) tt.routing.domainStrategy = next;
+                  })
+                }
+              />
+            }
+          />
+          <SettingListItem
+            title={t('pages.xray.routingScript')}
+            description={t('pages.xray.routingScriptDesc')}
+            paddings="small"
+            control={
+              <Input
+                value={routingScript}
+                placeholder="routing.lua"
+                onChange={(e) => {
+                  const next = e.target.value;
+                  mutate((tt) => {
+                    if (!tt.routing) return;
+                    if (next.trim() === '') delete tt.routing.script;
+                    else tt.routing.script = next;
+                  });
+                }}
               />
             }
           />
@@ -269,7 +295,7 @@ export default function BasicsTab({
     },
     {
       key: '2',
-      label: catTabLabel(<BarChartOutlined />, t('pages.xray.statistics'), isMobile),
+      label: catTabLabel(<BarChartOutlined aria-hidden />, t('pages.xray.statistics'), isMobile),
       children: (
         <>
           {[
@@ -285,11 +311,13 @@ export default function BasicsTab({
               control={
                 <Switch
                   checked={!!policy[field]}
-                  onChange={(checked) => mutate((tt) => {
-                    if (!tt.policy) tt.policy = {};
-                    if (!tt.policy.system) tt.policy.system = {};
-                    tt.policy.system[field] = checked;
-                  })}
+                  onChange={(checked) =>
+                    mutate((tt) => {
+                      if (!tt.policy) tt.policy = {};
+                      if (!tt.policy.system) tt.policy.system = {};
+                      tt.policy.system[field] = checked;
+                    })
+                  }
                 />
               }
             />
@@ -322,7 +350,11 @@ export default function BasicsTab({
     },
     {
       key: 'connection',
-      label: catTabLabel(<ClockCircleOutlined />, t('pages.xray.connectionLimits'), isMobile),
+      label: catTabLabel(
+        <ClockCircleOutlined aria-hidden />,
+        t('pages.xray.connectionLimits'),
+        isMobile,
+      ),
       children: (
         <>
           <Alert
@@ -366,7 +398,7 @@ export default function BasicsTab({
     },
     {
       key: '3',
-      label: catTabLabel(<FileTextOutlined />, t('pages.xray.logConfigs'), isMobile),
+      label: catTabLabel(<FileTextOutlined aria-hidden />, t('pages.xray.logConfigs'), isMobile),
       children: (
         <>
           <Alert
@@ -381,10 +413,17 @@ export default function BasicsTab({
             paddings="small"
             control={
               <Select
-                value={(log.loglevel as string) || 'warning'}
+                value={((log.logLevel ?? log.loglevel) as string) || 'warning'}
                 style={{ width: '100%' }}
                 options={LOG_LEVELS.map((s) => ({ value: s, label: s }))}
-                onChange={(v) => mutate((tt) => { if (tt.log) tt.log.loglevel = v; })}
+                onChange={(v) =>
+                  mutate((tt) => {
+                    if (!tt.log) return;
+                    // The core reads either spelling, so keeping both would let the stale one win.
+                    delete tt.log.loglevel;
+                    tt.log.logLevel = v;
+                  })
+                }
               />
             }
           />
@@ -397,7 +436,11 @@ export default function BasicsTab({
                 value={(log.access as string) || ''}
                 style={{ width: '100%' }}
                 options={ACCESS_LOG.map((s) => ({ value: s, label: s }))}
-                onChange={(v) => mutate((tt) => { if (tt.log) tt.log.access = v; })}
+                onChange={(v) =>
+                  mutate((tt) => {
+                    if (tt.log) tt.log.access = v;
+                  })
+                }
               />
             }
           />
@@ -409,8 +452,15 @@ export default function BasicsTab({
               <Select
                 value={(log.error as string) || ''}
                 style={{ width: '100%' }}
-                options={[{ value: '', label: t('empty') }, ...ERROR_LOG.map((s) => ({ value: s, label: s }))]}
-                onChange={(v) => mutate((tt) => { if (tt.log) tt.log.error = v; })}
+                options={[
+                  { value: '', label: t('empty') },
+                  ...ERROR_LOG.map((s) => ({ value: s, label: s })),
+                ]}
+                onChange={(v) =>
+                  mutate((tt) => {
+                    if (tt.log) tt.log.error = v;
+                  })
+                }
               />
             }
           />
@@ -422,8 +472,15 @@ export default function BasicsTab({
               <Select
                 value={(log.maskAddress as string) || ''}
                 style={{ width: '100%' }}
-                options={[{ value: '', label: t('empty') }, ...MASK_ADDRESS.map((s) => ({ value: s, label: s }))]}
-                onChange={(v) => mutate((tt) => { if (tt.log) tt.log.maskAddress = v; })}
+                options={[
+                  { value: '', label: t('empty') },
+                  ...MASK_ADDRESS.map((s) => ({ value: s, label: s })),
+                ]}
+                onChange={(v) =>
+                  mutate((tt) => {
+                    if (tt.log) tt.log.maskAddress = v;
+                  })
+                }
               />
             }
           />
@@ -434,7 +491,11 @@ export default function BasicsTab({
             control={
               <Switch
                 checked={!!log.dnsLog}
-                onChange={(v) => mutate((tt) => { if (tt.log) tt.log.dnsLog = v; })}
+                onChange={(v) =>
+                  mutate((tt) => {
+                    if (tt.log) tt.log.dnsLog = v;
+                  })
+                }
               />
             }
           />
@@ -443,10 +504,19 @@ export default function BasicsTab({
     },
     {
       key: 'reset',
-      label: catTabLabel(<ReloadOutlined />, t('pages.settings.resetDefaultConfig'), isMobile),
+      label: catTabLabel(
+        <ReloadOutlined aria-hidden />,
+        t('pages.settings.resetDefaultConfig'),
+        isMobile,
+      ),
       children: (
         <Space style={{ padding: '0 20px' }}>
-          <Button type="primary" danger icon={<ReloadOutlined />} onClick={confirmResetDefault}>
+          <Button
+            type="primary"
+            danger
+            icon={<ReloadOutlined aria-hidden />}
+            onClick={confirmResetDefault}
+          >
             {t('pages.settings.resetDefaultConfig')}
           </Button>
         </Space>

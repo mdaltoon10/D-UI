@@ -9,11 +9,15 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/mdaltoon10/D-UI/v3/internal/util/json_util"
 	"github.com/mdaltoon10/D-UI/v3/internal/xray"
 )
 
@@ -128,10 +132,17 @@ func withStubProcess(t *testing.T, factory func(cfg *xray.Config, configPath str
 	t.Helper()
 	// createTestConfigPath writes into the bin folder, which doesn't exist
 	// when running tests from the package directory.
-	t.Setenv("DUI_BIN_FOLDER", t.TempDir())
+	t.Setenv("XUI_BIN_FOLDER", t.TempDir())
 	orig := newBatchProcess
 	newBatchProcess = factory
 	t.Cleanup(func() { newBatchProcess = orig })
+}
+
+func withEgressTraceProbe(t *testing.T, probe func(*url.URL) *TestEgressResult) {
+	t.Helper()
+	orig := egressTraceProbe
+	egressTraceProbe = probe
+	t.Cleanup(func() { egressTraceProbe = orig })
 }
 
 func mustJSON(t *testing.T, v any) string {
@@ -245,7 +256,7 @@ func TestTestOutboundsPrevalidationAndOrdering(t *testing.T) {
 		map[string]any{"tag": "a", "protocol": "socks"},       // valid
 		map[string]any{"tag": "a", "protocol": "vless"},       // duplicate
 	})
-	results, err := (&OutboundService{}).TestOutbounds(batch, "http://example.invalid/gen", "", "http")
+	results, err := (&OutboundService{}).TestOutbounds(batch, "http://example.invalid/gen", "", "http", nil)
 	if err != nil {
 		t.Fatalf("TestOutbounds: %v", err)
 	}
@@ -287,7 +298,7 @@ func TestTestOutboundsFallbackOnStartFailure(t *testing.T) {
 		map[string]any{"tag": "a", "protocol": "socks"},
 		map[string]any{"tag": "b", "protocol": "vless"},
 	})
-	results, err := (&OutboundService{}).TestOutbounds(batch, "http://example.invalid/gen", "", "http")
+	results, err := (&OutboundService{}).TestOutbounds(batch, "http://example.invalid/gen", "", "http", nil)
 	if err != nil {
 		t.Fatalf("TestOutbounds: %v", err)
 	}
@@ -313,7 +324,7 @@ func TestTestOutboundsNoFallbackWhenBinaryMissing(t *testing.T) {
 		map[string]any{"tag": "a", "protocol": "socks"},
 		map[string]any{"tag": "b", "protocol": "vless"},
 	})
-	results, err := (&OutboundService{}).TestOutbounds(batch, "http://example.invalid/gen", "", "http")
+	results, err := (&OutboundService{}).TestOutbounds(batch, "http://example.invalid/gen", "", "http", nil)
 	if err != nil {
 		t.Fatalf("TestOutbounds: %v", err)
 	}
@@ -337,7 +348,7 @@ func TestTestOutboundsSemaphoreBusy(t *testing.T) {
 	defer httpTestSemaphore.Unlock()
 
 	batch := mustJSON(t, []any{map[string]any{"tag": "a", "protocol": "socks"}})
-	results, err := (&OutboundService{}).TestOutbounds(batch, "", "", "http")
+	results, err := (&OutboundService{}).TestOutbounds(batch, "", "", "http", nil)
 	if err != nil {
 		t.Fatalf("TestOutbounds: %v", err)
 	}
@@ -348,7 +359,7 @@ func TestTestOutboundsSemaphoreBusy(t *testing.T) {
 
 func TestTestOutboundsInputValidation(t *testing.T) {
 	s := &OutboundService{}
-	if _, err := s.TestOutbounds("not json", "", "", "tcp"); err == nil {
+	if _, err := s.TestOutbounds("not json", "", "", "tcp", nil); err == nil {
 		t.Error("expected error for invalid JSON")
 	}
 
@@ -356,11 +367,11 @@ func TestTestOutboundsInputValidation(t *testing.T) {
 	for i := range big {
 		big[i] = map[string]any{"tag": fmt.Sprintf("t%d", i), "protocol": "socks"}
 	}
-	if _, err := s.TestOutbounds(mustJSON(t, big), "", "", "tcp"); err == nil {
+	if _, err := s.TestOutbounds(mustJSON(t, big), "", "", "tcp", nil); err == nil {
 		t.Error("expected error for oversized batch")
 	}
 
-	results, err := s.TestOutbounds("[]", "", "", "tcp")
+	results, err := s.TestOutbounds("[]", "", "", "tcp", nil)
 	if err != nil || len(results) != 0 {
 		t.Errorf("empty batch: results=%v err=%v", results, err)
 	}
@@ -386,9 +397,9 @@ func TestTestOutboundsTCPLane(t *testing.T) {
 	batch := mustJSON(t, []any{map[string]any{
 		"tag":      "t1",
 		"protocol": "socks",
-		"settings": map[string]any{"servers": []any{map[string]any{"address": "127.0.0.1", "port": port}}},
+		"settings": map[string]any{"address": "127.0.0.1", "port": port},
 	}})
-	results, err := (&OutboundService{}).TestOutbounds(batch, "", "", "tcp")
+	results, err := (&OutboundService{}).TestOutbounds(batch, "", "", "tcp", nil)
 	if err != nil {
 		t.Fatalf("TestOutbounds: %v", err)
 	}
@@ -399,7 +410,12 @@ func TestTestOutboundsTCPLane(t *testing.T) {
 }
 
 func TestTestOutboundsHTTPBatchThroughStubSocks(t *testing.T) {
+	var mu sync.Mutex
+	requestsPerConn := make(map[string]int)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requestsPerConn[r.RemoteAddr]++
+		mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
@@ -411,12 +427,15 @@ func TestTestOutboundsHTTPBatchThroughStubSocks(t *testing.T) {
 		proc = &stubProcess{cfg: cfg, serveSocks: true}
 		return proc
 	})
+	withEgressTraceProbe(t, func(*url.URL) *TestEgressResult {
+		return &TestEgressResult{IPv4: "198.51.100.1", Country: "ZZ", Warp: "off"}
+	})
 
 	batch := mustJSON(t, []any{
 		map[string]any{"tag": "a", "protocol": "vless"},
 		map[string]any{"tag": "b", "protocol": "trojan"},
 	})
-	results, err := (&OutboundService{}).TestOutbounds(batch, srv.URL, "", "http")
+	results, err := (&OutboundService{}).TestOutbounds(batch, srv.URL, "", "http", nil)
 	if err != nil {
 		t.Fatalf("TestOutbounds: %v", err)
 	}
@@ -439,9 +458,146 @@ func TestTestOutboundsHTTPBatchThroughStubSocks(t *testing.T) {
 		if r.Mode != "http" {
 			t.Errorf("result %d mode = %q", i, r.Mode)
 		}
+		if r.Egress == nil || r.Egress.IPv4 != "198.51.100.1" {
+			t.Errorf("result %d egress = %+v", i, r.Egress)
+		}
 	}
 	if proc.IsRunning() {
 		t.Error("temp process not stopped after batch")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	totalRequests := 0
+	for addr, n := range requestsPerConn {
+		totalRequests += n
+		if n != 2 {
+			t.Errorf("connection %s served %d requests, want 2 (warm delay request must reuse the cold request's connection)", addr, n)
+		}
+	}
+	if totalRequests != 4 {
+		t.Errorf("test URL served %d requests, want 4 (cold + warm per probe)", totalRequests)
+	}
+}
+
+func TestTestOutboundsRealDelayBatchThroughStubSocks(t *testing.T) {
+	var mu sync.Mutex
+	requestsPerConn := make(map[string]int)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requestsPerConn[r.RemoteAddr]++
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	withStubProcess(t, func(cfg *xray.Config, configPath string) batchProcess {
+		return &stubProcess{cfg: cfg, serveSocks: true}
+	})
+
+	batch := mustJSON(t, []any{
+		map[string]any{"tag": "a", "protocol": "vless"},
+		map[string]any{"tag": "wg", "protocol": "wireguard"},
+	})
+	results, err := (&OutboundService{}).TestOutbounds(batch, srv.URL, "", "real", nil)
+	if err != nil {
+		t.Fatalf("TestOutbounds: %v", err)
+	}
+	for i, r := range results {
+		if !r.Success {
+			t.Fatalf("result %d failed: %+v", i, r)
+		}
+		if r.Mode != "real" {
+			t.Errorf("result %d mode = %q, want %q", i, r.Mode, "real")
+		}
+		if r.HTTPStatus != http.StatusNoContent {
+			t.Errorf("result %d status = %d, want 204", i, r.HTTPStatus)
+		}
+		if r.Delay < 1 || r.ConnectMs < 1 || r.TTFBMs < 1 {
+			t.Errorf("result %d timing not populated: %+v", i, r)
+		}
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	totalRequests := 0
+	for addr, n := range requestsPerConn {
+		totalRequests += n
+		if n != 1 {
+			t.Errorf("connection %s served %d requests, want 1 (real mode must skip the warm request)", addr, n)
+		}
+	}
+	if totalRequests != 2 {
+		t.Errorf("test URL served %d requests, want 2 (one cold request per probe)", totalRequests)
+	}
+}
+
+func TestTestOutboundsTCPModeForcesUDPToHTTPProbe(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	withStubProcess(t, func(cfg *xray.Config, configPath string) batchProcess {
+		return &stubProcess{cfg: cfg, serveSocks: true}
+	})
+	withEgressTraceProbe(t, func(*url.URL) *TestEgressResult {
+		return &TestEgressResult{IPv4: "198.51.100.2", Country: "ZZ", Warp: "off"}
+	})
+
+	batch := mustJSON(t, []any{map[string]any{"tag": "wg", "protocol": "wireguard"}})
+	results, err := (&OutboundService{}).TestOutbounds(batch, srv.URL, "", "tcp", nil)
+	if err != nil {
+		t.Fatalf("TestOutbounds: %v", err)
+	}
+	r := results[0]
+	if !r.Success || r.Mode != "http" {
+		t.Errorf("UDP outbound in tcp mode = %+v, want success with mode %q", r, "http")
+	}
+	if r.Egress == nil || r.Egress.IPv4 != "198.51.100.2" {
+		t.Errorf("UDP outbound egress = %+v", r.Egress)
+	}
+}
+
+func TestTestOutboundsTCPModeForcesAmneziaWGToHTTPProbe(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	withStubProcess(t, func(cfg *xray.Config, configPath string) batchProcess {
+		return &stubProcess{cfg: cfg, serveSocks: true}
+	})
+	withEgressTraceProbe(t, func(*url.URL) *TestEgressResult {
+		return &TestEgressResult{IPv4: "198.51.100.2", Country: "ZZ", Warp: "off"}
+	})
+
+	batch := mustJSON(t, []any{map[string]any{"tag": "awg", "protocol": "amneziawg"}})
+	results, err := (&OutboundService{}).TestOutbounds(batch, srv.URL, "", "tcp", nil)
+	if err != nil {
+		t.Fatalf("TestOutbounds: %v", err)
+	}
+	r := results[0]
+	if !r.Success || r.Mode != "http" {
+		t.Errorf("amneziawg outbound in tcp mode = %+v, want success with mode %q", r, "http")
+	}
+	if r.Egress == nil || r.Egress.IPv4 != "198.51.100.2" {
+		t.Errorf("amneziawg outbound egress = %+v", r.Egress)
+	}
+}
+
+func TestProbeModeLabel(t *testing.T) {
+	cases := []struct{ mode, want string }{
+		{"tcp", "tcp"},
+		{"real", "real"},
+		{"http", "http"},
+		{"", "http"},
+		{"bogus", "http"},
+	}
+	for _, c := range cases {
+		if got := probeModeLabel(c.mode); got != c.want {
+			t.Errorf("probeModeLabel(%q) = %q, want %q", c.mode, got, c.want)
+		}
 	}
 }
 
@@ -463,8 +619,56 @@ func TestProbeThroughSocksTransportFailure(t *testing.T) {
 	}()
 
 	var result TestOutboundResult
-	probeThroughSocks(l.Addr().(*net.TCPAddr).Port, "http://127.0.0.1:9/", 2*time.Second, &result)
+	probeThroughSocks(l.Addr().(*net.TCPAddr).Port, "http://127.0.0.1:9/", 2*time.Second, false, &result)
 	if result.Success || result.Error == "" {
 		t.Errorf("expected transport failure, got %+v", result)
+	}
+}
+
+// The probe instance had no dns section, so an outbound whose address only the panel's
+// resolvers know failed the test while it worked through the running core (#7131).
+func TestTestOutbounds_ProbeInstanceResolvesWithThePanelDNS(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		panelDNS string
+		want     map[string]any
+	}{
+		{
+			name:     "resolution settings ride along, routing tag and script do not",
+			panelDNS: `{"servers":["https+local://198.51.100.10/dns-query"],"hosts":{"node1.example.internal":"198.51.100.20"},"useSystemHosts":true,"tag":"dns_inbound","script":"return nil"}`,
+			want: map[string]any{
+				"servers":        []any{"https+local://198.51.100.10/dns-query"},
+				"hosts":          map[string]any{"node1.example.internal": "198.51.100.20"},
+				"useSystemHosts": true,
+			},
+		},
+		{name: "no panel dns leaves the instance on the OS resolver", panelDNS: ""},
+		{name: "a section with nothing but its tag is dropped", panelDNS: `{"tag":"dns_inbound"}`},
+		{name: "an unreadable section is dropped", panelDNS: `not json`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var probeConfig *xray.Config
+			withStubProcess(t, func(cfg *xray.Config, configPath string) batchProcess {
+				probeConfig = cfg
+				return &stubProcess{cfg: cfg, startErr: errors.New("stop before dialing")}
+			})
+
+			batch := mustJSON(t, []any{map[string]any{"tag": "a", "protocol": "vless"}})
+			if _, err := (&OutboundService{}).TestOutbounds(batch, "http://example.invalid/gen", "", "http", json_util.RawMessage(tc.panelDNS)); err != nil {
+				t.Fatalf("TestOutbounds: %v", err)
+			}
+			if probeConfig == nil {
+				t.Fatal("no probe instance was built")
+			}
+			var got map[string]any
+			if len(probeConfig.DNSConfig) > 0 {
+				if err := json.Unmarshal(probeConfig.DNSConfig, &got); err != nil {
+					t.Fatalf("probe dns is not JSON: %v", err)
+				}
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("probe dns = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

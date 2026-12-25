@@ -13,6 +13,7 @@ import {
   message,
 } from 'antd';
 import {
+  DesktopOutlined,
   KeyOutlined,
   LockOutlined,
   MoonFilled,
@@ -22,11 +23,12 @@ import {
   TranslationOutlined,
   UserOutlined,
 } from '@ant-design/icons';
+import { FormProvider, useForm } from 'react-hook-form';
 
 import { HttpUtil, LanguageManager } from '@/utils';
-import { antdRule } from '@/utils/zodForm';
+import { FormField, rhfZodValidate } from '@/components/form/rhf';
 import { setMessageInstance } from '@/utils/messageBus';
-import { pauseAnimationsUntilLeave, useTheme } from '@/hooks/useTheme';
+import { pauseAnimationsUntilLeave, themeModeKey, useTheme } from '@/hooks/useTheme';
 import { LoginFormSchema, TwoFactorCodeSchema, type LoginFormValues } from '@/schemas/login';
 import './LoginPage.css';
 
@@ -38,7 +40,7 @@ const basePath = window.X_UI_BASE_PATH || '';
 
 export default function LoginPage() {
   const { t, i18n } = useTranslation();
-  const { isDark, isUltra, toggleTheme, toggleUltra, antdThemeConfig } = useTheme();
+  const { mode, isDark, isUltra, cycleTheme: advanceTheme, antdThemeConfig } = useTheme();
   const [messageApi, messageContextHolder] = message.useMessage();
 
   const isFa = useMemo(() => i18n.language?.startsWith('fa'), [i18n.language]);
@@ -46,11 +48,10 @@ export default function LoginPage() {
   const isResellerPortal = useMemo(() => {
     const path = window.location.pathname.toLowerCase();
     if (path.includes('/portal/')) return true;
-    const resellerWebPath = (window as unknown as { X_UI_RESELLER_WEB_PATH?: string }).X_UI_RESELLER_WEB_PATH;
-    if (resellerWebPath && (window as unknown as { X_UI_IS_RESELLER?: boolean }).X_UI_IS_RESELLER) {
-      if (path.includes(`/${resellerWebPath.toLowerCase()}`)) {
-        return true;
-      }
+    if (window.X_UI_IS_RESELLER) return true;
+    const resellerWebPath = window.X_UI_RESELLER_WEB_PATH;
+    if (resellerWebPath && path.includes(`/${resellerWebPath.toLowerCase()}`)) {
+      return true;
     }
     return false;
   }, []);
@@ -72,6 +73,9 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [twoFactorEnable, setTwoFactorEnable] = useState(false);
   const [headlineIndex, setHeadlineIndex] = useState(0);
+  const methods = useForm<LoginForm>({
+    defaultValues: { username: '', password: '', twoFactorCode: '' },
+  });
   const [lang, setLang] = useState<string>(() => LanguageManager.getLanguage());
 
   const headlineWords = useMemo(
@@ -90,65 +94,79 @@ export default function LoginPage() {
     let cancelled = false;
     (async () => {
       try {
-        const msg = await HttpUtil.post('getTwoFactorEnable');
+        const msg = await HttpUtil.post('/getTwoFactorEnable');
         if (cancelled) return;
         if (msg.success) setTwoFactorEnable(!!msg.obj);
       } catch {
-        // ignore error
+        // ignore network errors during initial fetch
       } finally {
         if (!cancelled) setFetched(true);
       }
     })();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const resellerWebPath = useMemo(() => {
-    if ((window as unknown as { X_UI_RESELLER_WEB_PATH?: string }).X_UI_RESELLER_WEB_PATH) {
-      return (window as unknown as { X_UI_RESELLER_WEB_PATH?: string }).X_UI_RESELLER_WEB_PATH;
+    if (window.X_UI_RESELLER_WEB_PATH) {
+      return window.X_UI_RESELLER_WEB_PATH;
     }
-    const path = window.location.pathname;
-    const match = path.match(/\/portal\/([^/]+)/i);
+    const match = window.location.pathname.match(/\/portal\/([^/]+)/i);
     if (match && match[1]) {
       return match[1];
     }
     return undefined;
   }, []);
 
-  const onSubmit = useCallback(async (values: LoginForm) => {
-    setSubmitting(true);
-    try {
-      const payload: LoginForm = {
-        ...values,
-        isResellerPortal: isResellerPortal,
-        portalWebPath: resellerWebPath,
-      };
-      const msg = await HttpUtil.post('login', payload);
-      if (msg.success) {
-        const obj = msg.obj as { isReseller?: boolean; webPath?: string; username?: string; remark?: string } | null;
-        if (obj?.isReseller && obj?.webPath) {
-          localStorage.setItem('daltoon_current_admin', JSON.stringify({
-            username: obj.username,
-            remark: obj.remark,
-            webPath: obj.webPath
-          }));
-          const cleanBase = basePath.endsWith('/') ? basePath : basePath + '/';
-          const webPathLower = obj.webPath.toLowerCase();
-          const cleanBaseLower = cleanBase.toLowerCase();
-          if (cleanBaseLower.endsWith('/' + webPathLower + '/')) {
-            window.location.href = cleanBase + 'panel/';
+  const onSubmit = useCallback(
+    async (values: LoginForm) => {
+      setSubmitting(true);
+      try {
+        const payload = isResellerPortal
+          ? {
+              ...values,
+              isResellerPortal: true,
+              ...(resellerWebPath ? { portalWebPath: resellerWebPath } : {}),
+            }
+          : values;
+        const msg = await HttpUtil.post('/login', payload);
+        if (msg.success) {
+          const obj = msg.obj as {
+            isReseller?: boolean;
+            webPath?: string;
+            username?: string;
+            remark?: string;
+          } | null;
+          if (obj?.isReseller && obj?.webPath) {
+            localStorage.setItem(
+              'daltoon_current_admin',
+              JSON.stringify({
+                username: obj.username,
+                remark: obj.remark,
+                webPath: obj.webPath,
+              }),
+            );
+            const cleanBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
+            const webPathLower = obj.webPath.toLowerCase();
+            const cleanBaseLower = cleanBase.toLowerCase();
+            if (cleanBaseLower.endsWith(`/${webPathLower}/`)) {
+              window.location.href = `${cleanBase}panel/`;
+            } else {
+              window.location.href = `${cleanBase}${obj.webPath}/panel/`;
+            }
           } else {
-            window.location.href = cleanBase + obj.webPath + '/panel/';
+            localStorage.removeItem('daltoon_current_admin');
+            const cleanBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
+            window.location.href = `${cleanBase}panel/`;
           }
-        } else {
-          localStorage.removeItem('daltoon_current_admin');
-          const cleanBase = basePath.endsWith('/') ? basePath : basePath + '/';
-          window.location.href = cleanBase + 'panel/';
         }
+      } finally {
+        setSubmitting(false);
       }
-    } finally {
-      setSubmitting(false);
-    }
-  }, [isResellerPortal, resellerWebPath]);
+    },
+    [isResellerPortal, resellerWebPath],
+  );
 
   const onLangChange = useCallback((next: string) => {
     setLang(next);
@@ -157,16 +175,8 @@ export default function LoginPage() {
 
   const cycleTheme = useCallback(() => {
     pauseAnimationsUntilLeave('login-theme-cycle');
-    if (!isDark) {
-      toggleTheme();
-      if (isUltra) toggleUltra();
-    } else if (!isUltra) {
-      toggleUltra();
-    } else {
-      toggleUltra();
-      toggleTheme();
-    }
-  }, [isDark, isUltra, toggleTheme, toggleUltra]);
+    advanceTheme();
+  }, [advanceTheme]);
 
   const pageClass = useMemo(() => {
     const classes = ['login-app'];
@@ -176,19 +186,32 @@ export default function LoginPage() {
   }, [isDark, isUltra]);
 
   const langMenuItems = useMemo(
-    () => (LanguageManager.supportedLanguages as { value: string; name: string; icon: string }[]).map((l) => ({
-      key: l.value,
-      label: (
-        <Space size={8}>
-          <span aria-hidden="true">{l.icon}</span>
-          <span>{l.name}</span>
-        </Space>
+    () =>
+      (LanguageManager.supportedLanguages as { value: string; name: string; icon: string }[]).map(
+        (l) => ({
+          key: l.value,
+          label: (
+            <Space size={8}>
+              <span aria-hidden="true">{l.icon}</span>
+              <span>{l.name}</span>
+            </Space>
+          ),
+        }),
       ),
-    })),
     [],
   );
 
-  const themeIcon = !isDark ? <SunOutlined /> : !isUltra ? <MoonOutlined /> : <MoonFilled />;
+  const themeIcon =
+    mode === 'system' ? (
+      <DesktopOutlined aria-hidden />
+    ) : !isDark ? (
+      <SunOutlined aria-hidden />
+    ) : !isUltra ? (
+      <MoonOutlined aria-hidden />
+    ) : (
+      <MoonFilled aria-hidden />
+    );
+  const themeLabel = `${t('menu.theme')}: ${t(themeModeKey(mode, isUltra))}`;
 
   return (
     <ConfigProvider theme={antdThemeConfig}>
@@ -201,8 +224,8 @@ export default function LoginPage() {
               shape="circle"
               size="large"
               className="toolbar-btn"
-              aria-label={t('menu.theme')}
-              title={t('menu.theme')}
+              aria-label={themeLabel}
+              title={themeLabel}
               icon={themeIcon}
               onClick={cycleTheme}
             />
@@ -227,7 +250,7 @@ export default function LoginPage() {
                 size="large"
                 className="toolbar-btn"
                 aria-label={t('pages.settings.language')}
-                icon={<TranslationOutlined />}
+                icon={<TranslationOutlined aria-hidden />}
               />
             </Popover>
           </div>
@@ -243,12 +266,12 @@ export default function LoginPage() {
                   <span className="brand-name">Daltoon-UI</span>
                   {isResellerPortal ? (
                     <div className="portal-tag reseller">
-                      <SafetyOutlined />
+                      <SafetyOutlined aria-hidden />
                       <span>{isFa ? 'پورتال نمایندگان' : 'Reseller Portal'}</span>
                     </div>
                   ) : (
                     <div className="portal-tag">
-                      <UserOutlined />
+                      <UserOutlined aria-hidden />
                       <span>{isFa ? 'مالک پنل' : 'Panel Owner'}</span>
                     </div>
                   )}
@@ -258,66 +281,67 @@ export default function LoginPage() {
                   <b key={headlineIndex}>{headlineWords[headlineIndex]}</b>
                 </h2>
 
-                <Form
-                  layout="vertical"
-                  className="login-form"
-                  onFinish={onSubmit}
-                  initialValues={{ username: '', password: '', twoFactorCode: '' }}
-                >
-                  <Form.Item
-                    label={t('username')}
-                    name="username"
-                    rules={[antdRule(LoginFormSchema.shape.username, t)]}
+                <FormProvider {...methods}>
+                  <Form
+                    layout="vertical"
+                    className="login-form"
+                    onFinish={methods.handleSubmit(onSubmit)}
                   >
-                    <Input
-                      prefix={<UserOutlined />}
-                      autoComplete="username"
-                      size="large"
-                      placeholder={t('username')}
-                      autoFocus
-                    />
-                  </Form.Item>
-
-                  <Form.Item
-                    label={t('password')}
-                    name="password"
-                    rules={[antdRule(LoginFormSchema.shape.password, t)]}
-                  >
-                    <Input.Password
-                      prefix={<LockOutlined />}
-                      autoComplete="current-password"
-                      size="large"
-                      placeholder={t('password')}
-                    />
-                  </Form.Item>
-
-                  {twoFactorEnable && (
-                    <Form.Item
-                      label={t('twoFactorCode')}
-                      name="twoFactorCode"
-                      rules={[antdRule(TwoFactorCodeSchema, t)]}
+                    <FormField
+                      name="username"
+                      label={t('username')}
+                      rules={{ validate: rhfZodValidate(LoginFormSchema.shape.username) }}
                     >
                       <Input
-                        prefix={<KeyOutlined />}
-                        autoComplete="one-time-code"
+                        prefix={<UserOutlined aria-hidden />}
+                        autoComplete="username"
                         size="large"
-                        placeholder={t('twoFactorCode')}
+                        placeholder={t('username')}
+                        autoFocus
                       />
-                    </Form.Item>
-                  )}
+                    </FormField>
 
-                  <Form.Item className="submit-row">
-                    <Button
-                      type="primary"
-                      htmlType="submit"
-                      loading={submitting}
-                      size="large"
-                      block
+                    <FormField
+                      name="password"
+                      label={t('password')}
+                      rules={{ validate: rhfZodValidate(LoginFormSchema.shape.password) }}
                     >
-                      {t('login')}
-                    </Button>
-                  </Form.Item>
-                </Form>
+                      <Input.Password
+                        prefix={<LockOutlined aria-hidden />}
+                        autoComplete="current-password"
+                        size="large"
+                        placeholder={t('password')}
+                      />
+                    </FormField>
+
+                    {twoFactorEnable && (
+                      <FormField
+                        name="twoFactorCode"
+                        label={t('twoFactorCode')}
+                        rules={{ validate: rhfZodValidate(TwoFactorCodeSchema) }}
+                      >
+                        <Input
+                          prefix={<KeyOutlined aria-hidden />}
+                          autoComplete="one-time-code"
+                          size="large"
+                          placeholder={t('twoFactorCode')}
+                        />
+                      </FormField>
+                    )}
+
+                    <Form.Item className="submit-row">
+                      <Button
+                        type="primary"
+                        htmlType="submit"
+                        loading={submitting}
+                        size="large"
+                        block
+                      >
+                        {t('login')}
+                      </Button>
+                    </Form.Item>
+                  </Form>
+                </FormProvider>
               </div>
             )}
           </div>

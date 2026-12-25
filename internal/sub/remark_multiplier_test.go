@@ -31,7 +31,7 @@ func TestFormatInboundRemarkWithMultiplier(t *testing.T) {
 
 func TestRemarkTemplatesAndFallbacksWithMultiplier(t *testing.T) {
 	client := model.Client{Email: "alice@example.com"}
-	stats := xray.ClientTraffic{Enable: true, Total: 50 * gb, Up: 0, Down: 0}
+	stats := xray.ClientTraffic{Email: "alice@example.com", Enable: true, Total: 50 * gb, Up: 0, Down: 0}
 
 	ib5 := &model.Inbound{Remark: "Germany", TrafficMultiplier: 5, ClientStats: []xray.ClientTraffic{stats}}
 	ib4 := &model.Inbound{Remark: "Gcore🇬🇧", TrafficMultiplier: 4, ClientStats: []xray.ClientTraffic{stats}}

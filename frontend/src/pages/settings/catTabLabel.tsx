@@ -1,15 +1,28 @@
-import type { ReactNode } from 'react';
+import { cloneElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { Tooltip } from 'antd';
 
-/* Builds a settings category tab label: icon only with tooltip, compact and orderly */
-export function catTabLabel(icon: ReactNode, text: ReactNode, _iconsOnly?: boolean): ReactNode {
+// Icon and text on desktop. On mobile the icon alone, with the text in a tooltip; page-shell.css
+// spreads a strip of `cat-tab-icon` tabs over the full width.
+export function catTabLabel(icon: ReactNode, text: ReactNode, iconsOnly: boolean): ReactNode {
+  if (iconsOnly) {
+    // Callers hide the icon for the desktop label; here it is the tab's only name.
+    const labelledIcon =
+      typeof text === 'string' && isValidElement(icon)
+        ? cloneElement(icon as ReactElement<{ 'aria-label'?: string; 'aria-hidden'?: boolean }>, {
+            'aria-label': text,
+            'aria-hidden': undefined,
+          })
+        : icon;
+    return (
+      <Tooltip title={text}>
+        <span className="cat-tab-icon">{labelledIcon}</span>
+      </Tooltip>
+    );
+  }
   return (
-    <Tooltip title={text} placement="top" arrow={{ pointAtCenter: true }}>
-      <span className="cat-tab-icon-wrapper" aria-label={typeof text === 'string' ? text : undefined}>
-        {icon}
-      </span>
-    </Tooltip>
+    <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+      {icon}
+      <span>{text}</span>
+    </span>
   );
 }
-
-

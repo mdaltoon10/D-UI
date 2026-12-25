@@ -25,7 +25,7 @@ func (s *AdminService) GetAllAdmins() ([]model.ResellerAdmin, error) {
 				db.Model(&model.ResellerAdmin{}).Where("username = ?", admin.Username).Update("id", admin.Id)
 			}
 			var clientsCount int64
-			db.Model(&model.ClientRecord{}).Where("created_by = ?", admin.Username).Count(&clientsCount)
+			db.Model(&model.ClientRecord{}).Where("LOWER(TRIM(created_by)) = LOWER(TRIM(?))", admin.Username).Count(&clientsCount)
 			admin.ClientsCount = int(clientsCount)
 			
 			type trafficRow struct {
@@ -37,7 +37,7 @@ func (s *AdminService) GetAllAdmins() ([]model.ResellerAdmin, error) {
 			db.Table("client_traffics").
 				Select("client_traffics.email, client_traffics.up, client_traffics.down").
 				Joins("JOIN clients ON clients.email = client_traffics.email").
-				Where("clients.created_by = ?", admin.Username).
+				Where("LOWER(TRIM(clients.created_by)) = LOWER(TRIM(?))", admin.Username).
 				Scan(&trafficRows)
 
 			if len(trafficRows) > 0 {
@@ -91,7 +91,7 @@ func (s *AdminService) AddAdmin(admin *model.ResellerAdmin) error {
 		"panel": true, "assets": true, "api": true, "login": true, "logout": true,
 		"portal": true, "csrf-token": true, "getTwoFactorEnable": true,
 	}
-	if reserved[admin.WebPath] {
+	if reserved[strings.ToLower(admin.WebPath)] {
 		return errors.New("this web_path is reserved and cannot be used")
 	}
 
@@ -115,15 +115,21 @@ func (s *AdminService) AddAdmin(admin *model.ResellerAdmin) error {
 func (s *AdminService) UpdateAdmin(admin *model.ResellerAdmin) error {
 	db := database.GetDB()
 	var existing model.ResellerAdmin
-	if err := db.Where("id = ? OR username = ?", admin.Id, admin.Username).First(&existing).Error; err != nil {
-		return err
+	if strings.TrimSpace(admin.Id) != "" {
+		if err := db.Where("id = ?", strings.TrimSpace(admin.Id)).First(&existing).Error; err != nil {
+			return err
+		}
+	} else {
+		if err := db.Where("LOWER(username) = LOWER(?)", admin.Username).First(&existing).Error; err != nil {
+			return err
+		}
 	}
 	// Check unique constraints except for self
 	reserved := map[string]bool{
 		"panel": true, "assets": true, "api": true, "login": true, "logout": true,
 		"portal": true, "csrf-token": true, "getTwoFactorEnable": true,
 	}
-	if reserved[admin.WebPath] {
+	if reserved[strings.ToLower(admin.WebPath)] {
 		return errors.New("this web_path is reserved and cannot be used")
 	}
 
@@ -133,7 +139,7 @@ func (s *AdminService) UpdateAdmin(admin *model.ResellerAdmin) error {
 	}
 
 	var count int64
-	db.Model(&model.ResellerAdmin{}).Where("(LOWER(username) = LOWER(?) OR web_path = ? OR (remark != '' AND remark = ?)) AND id != ? AND username != ?", admin.Username, admin.WebPath, admin.Remark, existing.Id, existing.Username).Count(&count)
+	db.Model(&model.ResellerAdmin{}).Where("(LOWER(username) = LOWER(?) OR LOWER(web_path) = LOWER(?) OR (remark != '' AND remark = ?)) AND id != ?", admin.Username, admin.WebPath, admin.Remark, existing.Id).Count(&count)
 	if count > 0 {
 		return errors.New("admin with this username, web_path or remark already exists")
 	}
@@ -158,7 +164,7 @@ func (s *AdminService) UpdateAdmin(admin *model.ResellerAdmin) error {
 			return err
 		}
 		if oldUsername != admin.Username {
-			if err := tx.Model(&model.ClientRecord{}).Where("created_by = ?", oldUsername).Update("created_by", admin.Username).Error; err != nil {
+			if err := tx.Model(&model.ClientRecord{}).Where("LOWER(TRIM(created_by)) = LOWER(TRIM(?))", oldUsername).Update("created_by", admin.Username).Error; err != nil {
 				return err
 			}
 		}

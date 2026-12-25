@@ -1,25 +1,22 @@
 import { Button, Modal, Popconfirm, Tag, Typography } from 'antd';
-import { DeleteOutlined, ReloadOutlined } from '@ant-design/icons';
+import { DeleteOutlined, ReloadOutlined, StopOutlined, UnlockOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import type { ClientHwidInfo } from '@/lib/clients/hwid-log';
-import { useDatepicker } from '@/hooks/useDatepicker';
-import { IntlUtil } from '@/utils';
 
 interface ClientHwidListModalProps {
   open: boolean;
   email?: string;
-  clientEmail?: string;
   zIndex?: number;
-  hwids?: ClientHwidInfo[];
-  loading?: boolean;
-  clearing?: boolean;
-  deletingId?: number | null;
-  deletingHwidId?: number | null;
-  formatDate?: (ts: number) => string;
-  onRefresh?: () => void;
-  onClearAll?: () => void;
-  onDelete?: (id: number) => void;
-  onDeleteSingle?: (id: number) => void;
+  hwids: ClientHwidInfo[];
+  loading: boolean;
+  clearing: boolean;
+  deletingId: number | null;
+  blockingId: number | null;
+  formatDate: (ts: number) => string;
+  onRefresh: () => void;
+  onClearAll: () => void;
+  onDelete: (id: number) => void;
+  onSetBlocked: (id: number, blocked: boolean) => void;
   onClose: () => void;
 }
 
@@ -28,36 +25,35 @@ interface ClientHwidListModalProps {
 export default function ClientHwidListModal({
   open,
   email,
-  clientEmail,
   zIndex,
-  hwids = [],
-  loading = false,
-  clearing = false,
+  hwids,
+  loading,
+  clearing,
   deletingId,
-  deletingHwidId,
+  blockingId,
   formatDate,
-  onRefresh = () => {},
-  onClearAll = () => {},
+  onRefresh,
+  onClearAll,
   onDelete,
-  onDeleteSingle,
+  onSetBlocked,
   onClose,
 }: ClientHwidListModalProps) {
   const { t } = useTranslation();
-  const { datepicker } = useDatepicker();
-  const effectiveEmail = email || clientEmail || '';
-  const effectiveDeletingId = deletingId !== undefined ? deletingId : (deletingHwidId !== undefined ? deletingHwidId : null);
-  const handleDelete = onDelete || onDeleteSingle || (() => {});
-  const safeFormatDate = formatDate || ((ts: number) => (ts > 0 ? IntlUtil.formatDate(ts, datepicker) : '-'));
 
   return (
     <Modal
       open={open}
-      title={`${t('pages.clients.hwidLog')}${effectiveEmail ? ` — ${effectiveEmail}` : ''}`}
+      title={`${t('pages.clients.hwidLog')}${email ? ` — ${email}` : ''}`}
       width={520}
       zIndex={zIndex}
       onCancel={onClose}
       footer={[
-        <Button key="refresh" icon={<ReloadOutlined />} loading={loading} onClick={onRefresh}>
+        <Button
+          key="refresh"
+          icon={<ReloadOutlined aria-hidden />}
+          loading={loading}
+          onClick={onRefresh}
+        >
           {t('refresh')}
         </Button>,
         <Popconfirm
@@ -68,7 +64,16 @@ export default function ClientHwidListModal({
           okText={t('delete')}
           cancelText={t('cancel')}
         >
-          <Button danger loading={clearing} disabled={!hwids || hwids.length === 0}>
+          <Button
+            danger
+            loading={clearing}
+            disabled={
+              loading ||
+              blockingId !== null ||
+              deletingId !== null ||
+              !hwids.some((entry) => !entry.blocked)
+            }
+          >
             {t('pages.clients.clearAll')}
           </Button>
         </Popconfirm>,
@@ -77,7 +82,10 @@ export default function ClientHwidListModal({
         </Button>,
       ]}
     >
-      {Array.isArray(hwids) && hwids.length > 0 ? (
+      <Typography.Paragraph type="secondary">
+        {t('pages.clients.hwidBlockHint')}
+      </Typography.Paragraph>
+      {hwids.length > 0 ? (
         <div style={{ maxHeight: 360, overflowY: 'auto' }}>
           {hwids.map((entry) => (
             <div
@@ -94,17 +102,18 @@ export default function ClientHwidListModal({
                 <Typography.Text strong>
                   {entry.deviceModel || entry.userAgent || t('pages.clients.hwidDevice')}
                 </Typography.Text>
+                {entry.blocked && <Tag color="red">{t('pages.clients.hwidBlocked')}</Tag>}
                 <br />
                 <Typography.Text type="secondary">
                   {[entry.deviceOs, entry.osVersion].filter(Boolean).join(' ')}
                 </Typography.Text>
                 <br />
                 <Typography.Text type="secondary">
-                  {t('pages.clients.firstSeen')}: {safeFormatDate(entry.firstSeen)}
+                  {t('pages.clients.firstSeen')}: {formatDate(entry.firstSeen)}
                 </Typography.Text>
                 <br />
                 <Typography.Text type="secondary">
-                  {t('pages.clients.lastSeen')}: {safeFormatDate(entry.lastSeen)}
+                  {t('pages.clients.lastSeen')}: {formatDate(entry.lastSeen)}
                 </Typography.Text>
                 {entry.userAgent && (
                   <>
@@ -114,10 +123,41 @@ export default function ClientHwidListModal({
                     </Typography.Text>
                   </>
                 )}
+                {entry.fingerprint && (
+                  <>
+                    <br />
+                    <Typography.Text type="secondary" code>
+                      {t('pages.clients.hwidFingerprint')}: {entry.fingerprint}
+                    </Typography.Text>
+                  </>
+                )}
               </div>
               <Popconfirm
+                title={t(
+                  entry.blocked
+                    ? 'pages.clients.unblockHwidConfirm'
+                    : 'pages.clients.blockHwidConfirm',
+                )}
+                onConfirm={() => onSetBlocked(entry.id, !entry.blocked)}
+                okType={entry.blocked ? 'primary' : 'danger'}
+                okText={t(entry.blocked ? 'pages.clients.unblockHwid' : 'pages.clients.blockHwid')}
+                cancelText={t('cancel')}
+              >
+                <Button
+                  danger={!entry.blocked}
+                  size="small"
+                  icon={
+                    entry.blocked ? <UnlockOutlined aria-hidden /> : <StopOutlined aria-hidden />
+                  }
+                  loading={blockingId === entry.id}
+                  disabled={clearing || loading || deletingId !== null || blockingId !== null}
+                >
+                  {t(entry.blocked ? 'pages.clients.unblockHwid' : 'pages.clients.blockHwid')}
+                </Button>
+              </Popconfirm>
+              <Popconfirm
                 title={t('pages.clients.deleteHwidConfirm')}
-                onConfirm={() => handleDelete(entry.id)}
+                onConfirm={() => onDelete(entry.id)}
                 okType="danger"
                 okText={t('delete')}
                 cancelText={t('cancel')}
@@ -127,8 +167,15 @@ export default function ClientHwidListModal({
                   type="text"
                   size="small"
                   aria-label={t('pages.clients.deleteHwid')}
-                  icon={<DeleteOutlined />}
-                  loading={effectiveDeletingId === entry.id}
+                  icon={<DeleteOutlined aria-hidden />}
+                  loading={deletingId === entry.id}
+                  disabled={
+                    entry.blocked ||
+                    clearing ||
+                    loading ||
+                    blockingId !== null ||
+                    deletingId !== null
+                  }
                 />
               </Popconfirm>
             </div>

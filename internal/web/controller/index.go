@@ -10,6 +10,7 @@ import (
 	"github.com/mdaltoon10/D-UI/v3/internal/database/model"
 	"github.com/mdaltoon10/D-UI/v3/internal/logger"
 	"github.com/mdaltoon10/D-UI/v3/internal/util/crypto"
+	"github.com/mdaltoon10/D-UI/v3/internal/web/entity"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/middleware"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/service"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/service/panel"
@@ -34,6 +35,7 @@ type IndexController struct {
 
 	settingService service.SettingService
 	userService    panel.UserService
+	panelService   panel.PanelService
 	tgbot          tgbot.Tgbot
 }
 
@@ -49,17 +51,41 @@ func (a *IndexController) initRouter(g *gin.RouterGroup) {
 	g.GET("/", a.index)
 	g.GET("/portal/:webPath", a.portalLogin)
 	g.GET("/csrf-token", a.csrfToken)
+	g.GET("/sponsors", a.sponsors)
+	g.GET("/sponsors/logo/:name", a.sponsorLogo)
 
-	g.POST("/login", middleware.CSRFMiddleware(), a.login)
-	g.POST("/logout", middleware.CSRFMiddleware(), a.logout)
-	g.POST("/getTwoFactorEnable", middleware.CSRFMiddleware(), a.getTwoFactorEnable)
+	// The route carries three short fields; anything longer is refused unread.
+	g.POST("/login", middleware.MaxBodyBytes(16<<10), middleware.CSRFMiddleware(getRemoteIp), a.login)
+	g.POST("/logout", middleware.CSRFMiddleware(getRemoteIp), a.logout)
+	g.POST("/getTwoFactorEnable", middleware.CSRFMiddleware(getRemoteIp), a.getTwoFactorEnable)
+}
+
+// sponsors is public so the login page can render its slot; failures stay silent.
+func (a *IndexController) sponsors(c *gin.Context) {
+	list, err := a.panelService.GetSponsors()
+	if err != nil {
+		logger.Debug("sponsors fetch failed:", err)
+		c.JSON(http.StatusOK, entity.Msg{Success: false})
+		return
+	}
+	jsonObj(c, list, nil)
+}
+
+func (a *IndexController) sponsorLogo(c *gin.Context) {
+	data, contentType, err := a.panelService.GetSponsorLogo(c.Param("name"))
+	if err != nil {
+		logger.Debug("sponsor logo failed:", err)
+		c.Status(http.StatusNotFound)
+		return
+	}
+	c.Header("Cache-Control", "public, max-age=3600")
+	c.Data(http.StatusOK, contentType, data)
 }
 
 func (a *IndexController) portalLogin(c *gin.Context) {
 	webPath := c.Param("webPath")
 	if webPath != "" {
-		db := database.GetDB()
-		if db != nil {
+		if db := database.GetDB(); db != nil {
 			var admin model.ResellerAdmin
 			if err := db.Where("LOWER(web_path) = LOWER(?)", webPath).First(&admin).Error; err != nil {
 				c.String(http.StatusNotFound, "404 Not Found")
@@ -69,53 +95,40 @@ func (a *IndexController) portalLogin(c *gin.Context) {
 			c.Set("reseller_web_path", admin.WebPath)
 		}
 	}
-	if session.IsLogin(c) {
-		c.Header("Cache-Control", "no-store")
-		// If it's already the correct reseller, redirect to their panel
-		if resellerId := session.GetLoginReseller(c); resellerId != "" {
-			db := database.GetDB()
-			if db != nil {
-				var admin model.ResellerAdmin
-				if err := db.Where("id = ?", resellerId).First(&admin).Error; err == nil {
-					if strings.EqualFold(admin.WebPath, webPath) {
-						settingService := service.SettingService{}
-						mainBasePath, _ := settingService.GetBasePath()
-						if mainBasePath == "" {
-							mainBasePath = "/"
-						}
-						if !strings.HasSuffix(mainBasePath, "/") {
-							mainBasePath += "/"
-						}
-						c.Redirect(http.StatusTemporaryRedirect, mainBasePath+admin.WebPath+"/panel/")
-						return
+	// Only auto-redirect if the browser actually holds a reseller session matching this portal.
+	if resellerId := session.GetResellerSessionID(c); resellerId != "" {
+		if db := database.GetDB(); db != nil {
+			var admin model.ResellerAdmin
+			if err := db.Where("id = ?", resellerId).First(&admin).Error; err == nil {
+				if strings.EqualFold(admin.WebPath, webPath) {
+					mainBasePath, _ := a.settingService.GetBasePath()
+					if mainBasePath == "" {
+						mainBasePath = "/"
 					}
-					// If they are logged in as a DIFFERENT reseller, we let them see the login page to switch
+					if !strings.HasSuffix(mainBasePath, "/") {
+						mainBasePath += "/"
+					}
+					c.Header("Cache-Control", "no-store")
+					c.Redirect(http.StatusTemporaryRedirect, mainBasePath+admin.WebPath+"/panel/")
+					return
 				}
 			}
-		} else if session.GetLoginUser(c) != nil {
-			// Master admin is logged in. 
-			// We don't redirect them to the main panel automatically if they specifically hit a portal URL.
-			// This allows them to log in as a reseller or just see the login page.
-		} else {
-			c.Redirect(http.StatusTemporaryRedirect, c.GetString("base_path")+"panel/")
-			return
 		}
 	}
-	serveDistPage(c, "login.html")
+	// Unauthenticated visitors, different resellers, or a logged-in master admin
+	// see the portal login page so they can authenticate as this reseller.
+	serveDistPage(c, http.StatusOK, "login.html")
 }
 
 // index handles the root route, redirecting logged-in users to the panel or showing the login page.
 func (a *IndexController) index(c *gin.Context) {
 	if session.IsLogin(c) {
 		c.Header("Cache-Control", "no-store")
-		
-		if resellerId := session.GetLoginReseller(c); resellerId != "" {
-			db := database.GetDB()
-			if db != nil {
+		if resellerId := session.GetResellerSessionID(c); resellerId != "" {
+			if db := database.GetDB(); db != nil {
 				var admin model.ResellerAdmin
 				if err := db.Where("id = ?", resellerId).First(&admin).Error; err == nil {
-					settingService := service.SettingService{}
-					mainBasePath, _ := settingService.GetBasePath()
+					mainBasePath, _ := a.settingService.GetBasePath()
 					if mainBasePath == "" {
 						mainBasePath = "/"
 					}
@@ -127,11 +140,10 @@ func (a *IndexController) index(c *gin.Context) {
 				}
 			}
 		}
-		
 		c.Redirect(http.StatusTemporaryRedirect, c.GetString("base_path")+"panel/")
 		return
 	}
-	serveDistPage(c, "login.html")
+	serveDistPage(c, http.StatusOK, "login.html")
 }
 
 // login handles user authentication and session creation.
@@ -152,11 +164,17 @@ func (a *IndexController) login(c *gin.Context) {
 	}
 
 	remoteIP := getRemoteIp(c)
+	// No stored name is longer; the log buffer, the limiter and the notifiers keep what follows.
+	if len(form.Username) > panel.MaxUsernameLength {
+		logger.Warningf("failed login: IP=%q, reason=%q", remoteIP, "username too long")
+		pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.login.toasts.wrongUsernameOrPassword"))
+		return
+	}
 	safeUser := template.HTMLEscapeString(form.Username)
 	timeStr := time.Now().Format("2006-01-02 15:04:05")
 	if blockedUntil, ok := defaultLoginLimiter.allow(remoteIP, form.Username); !ok {
 		reason := "too many failed attempts"
-		logger.Warningf("failed login: username=%q, IP=%q, reason=%q, blocked_until=%s", safeUser, remoteIP, reason, blockedUntil.Format(time.RFC3339))
+		logger.Warningf("failed login: username=%q, IP=%q, reason=%q, blocked_until=%s", form.Username, remoteIP, reason, blockedUntil.Format(time.RFC3339))
 		a.tgbot.UserLoginNotify(tgbot.LoginAttempt{
 			Username: safeUser,
 			IP:       remoteIP,
@@ -168,29 +186,24 @@ func (a *IndexController) login(c *gin.Context) {
 		return
 	}
 
-	// Check context: is the user logging in from a reseller portal or the master panel?
 	isResellerContext := c.GetBool("is_reseller") ||
 		c.GetHeader("X-Reseller-Base-Path") != "" ||
 		(form.IsResellerPortal != nil && *form.IsResellerPortal)
 
 	user, checkErr := a.userService.CheckUser(form.Username, form.Password, form.TwoFactorCode)
-
 	if isResellerContext {
-		// Context: Reseller Portal (must only authenticate reseller credentials)
 		if user != nil && checkErr == nil {
-			// Master admin attempted to log in on a reseller portal
 			pureJsonMsg(c, http.StatusOK, false, "امکان ورود به پنل اصلی از طریق پورتال نمایندگان وجود ندارد")
 			return
 		}
-
 		var admin model.ResellerAdmin
 		db := database.GetDB()
 		if err := db.Where("LOWER(username) = LOWER(?)", form.Username).First(&admin).Error; err != nil || (!crypto.CheckPasswordHash(admin.Password, form.Password) && admin.Password != form.Password) {
 			reason := "invalid credentials"
 			if blockedUntil, blocked := defaultLoginLimiter.registerFailure(remoteIP, form.Username); blocked {
-				logger.Warningf("failed login: username=%q, IP=%q, reason=%q, blocked_until=%s", safeUser, remoteIP, reason, blockedUntil.Format(time.RFC3339))
+				logger.Warningf("failed reseller login: username=%q, IP=%q, reason=%q, blocked_until=%s", form.Username, remoteIP, reason, blockedUntil.Format(time.RFC3339))
 			} else {
-				logger.Warningf("failed login: username=%q, IP=%q, reason=%q", safeUser, remoteIP, reason)
+				logger.Warningf("failed reseller login: username=%q, IP=%q, reason=%q", form.Username, remoteIP, reason)
 			}
 			a.tgbot.UserLoginNotify(tgbot.LoginAttempt{
 				Username: safeUser,
@@ -202,17 +215,6 @@ func (a *IndexController) login(c *gin.Context) {
 			pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.login.toasts.wrongUsernameOrPassword"))
 			return
 		}
-
-		// Check portal alignment if targeted to a specific reseller webPath
-		targetWebPath := c.GetString("reseller_web_path")
-		if form.PortalWebPath != "" {
-			targetWebPath = form.PortalWebPath
-		}
-		if targetWebPath != "" && !strings.EqualFold(targetWebPath, admin.WebPath) {
-			pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.login.toasts.wrongUsernameOrPassword"))
-			return
-		}
-
 		if !admin.Enable {
 			pureJsonMsg(c, http.StatusOK, false, "حساب نماینده غیرفعال است")
 			return
@@ -221,52 +223,49 @@ func (a *IndexController) login(c *gin.Context) {
 			pureJsonMsg(c, http.StatusOK, false, "اعتبار حساب نماینده به پایان رسیده است")
 			return
 		}
-
+		targetWebPath := c.GetString("reseller_web_path")
+		if form.PortalWebPath != "" {
+			targetWebPath = form.PortalWebPath
+		}
+		if targetWebPath != "" && !strings.EqualFold(targetWebPath, admin.WebPath) {
+			pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.login.toasts.wrongUsernameOrPassword"))
+			return
+		}
 		defaultLoginLimiter.registerSuccess(remoteIP, form.Username)
-		logger.Infof("Reseller %s logged in successfully, Ip Address: %s\n", safeUser, remoteIP)
-
-		// Set session for reseller
-		settingService := service.SettingService{}
-		mainBasePath, _ := settingService.GetBasePath()
+		logger.Infof("Reseller %s logged in successfully, Ip Address: %s", safeUser, remoteIP)
+		mainBasePath, _ := a.settingService.GetBasePath()
 		if mainBasePath == "" {
 			mainBasePath = "/"
 		}
-
 		resellerBasePath := "/"
 		trimmedMain := strings.Trim(mainBasePath, "/")
 		if trimmedMain != "" {
 			resellerBasePath += trimmedMain + "/"
 		}
 		resellerBasePath += admin.WebPath + "/"
-
 		c.Set("base_path", resellerBasePath)
 		if err := session.SetLoginReseller(c, admin.Id, admin.Username); err != nil {
 			logger.Warning("Unable to save reseller session:", err)
 			pureJsonMsg(c, http.StatusOK, false, "Failed to create session")
 			return
 		}
-
 		jsonMsgObj(c, I18nWeb(c, "pages.login.toasts.successLogin"), gin.H{"isReseller": true, "username": admin.Username, "remark": admin.Remark, "webPath": admin.WebPath}, nil)
 		return
 	}
 
-	// Context: Main Panel (Master Admin)
 	if user == nil {
-		// Check if a reseller attempted to login from the main panel
 		var admin model.ResellerAdmin
-		db := database.GetDB()
-		if err := db.Where("LOWER(username) = LOWER(?)", form.Username).First(&admin).Error; err == nil {
+		if err := database.GetDB().Where("LOWER(username) = LOWER(?)", form.Username).First(&admin).Error; err == nil {
 			if crypto.CheckPasswordHash(admin.Password, form.Password) || admin.Password == form.Password {
 				pureJsonMsg(c, http.StatusOK, false, "ورود نمایندگان فقط از طریق آدرس اختصاصی پورتال نماینده امکان‌پذیر است")
 				return
 			}
 		}
-
 		reason := loginFailureReason(checkErr)
 		if blockedUntil, blocked := defaultLoginLimiter.registerFailure(remoteIP, form.Username); blocked {
-			logger.Warningf("failed login: username=%q, IP=%q, reason=%q, blocked_until=%s", safeUser, remoteIP, reason, blockedUntil.Format(time.RFC3339))
+			logger.Warningf("failed login: username=%q, IP=%q, reason=%q, blocked_until=%s", form.Username, remoteIP, reason, blockedUntil.Format(time.RFC3339))
 		} else {
-			logger.Warningf("failed login: username=%q, IP=%q, reason=%q", safeUser, remoteIP, reason)
+			logger.Warningf("failed login: username=%q, IP=%q, reason=%q", form.Username, remoteIP, reason)
 		}
 		a.tgbot.UserLoginNotify(tgbot.LoginAttempt{
 			Username: safeUser,
@@ -280,7 +279,7 @@ func (a *IndexController) login(c *gin.Context) {
 	}
 
 	defaultLoginLimiter.registerSuccess(remoteIP, form.Username)
-	logger.Infof("%s logged in successfully, Ip Address: %s\n", safeUser, remoteIP)
+	logger.Infof("logged in successfully: username=%q, IP=%q", form.Username, remoteIP)
 	a.tgbot.UserLoginNotify(tgbot.LoginAttempt{
 		Username: safeUser,
 		IP:       remoteIP,
@@ -293,7 +292,6 @@ func (a *IndexController) login(c *gin.Context) {
 		return
 	}
 
-	logger.Infof("%s logged in successfully", safeUser)
 	jsonMsgObj(c, I18nWeb(c, "pages.login.toasts.successLogin"), gin.H{"isReseller": false}, nil)
 }
 
@@ -305,17 +303,14 @@ func loginFailureReason(err error) string {
 }
 
 func (a *IndexController) logout(c *gin.Context) {
-	settingService := service.SettingService{}
-	mainBasePath, _ := settingService.GetBasePath()
+	mainBasePath, _ := a.settingService.GetBasePath()
 	if mainBasePath == "" {
 		mainBasePath = "/"
 	}
-
 	isReseller := c.GetBool("is_reseller") ||
 		c.GetHeader("X-Reseller-Base-Path") != "" ||
 		(c.GetString("base_path") != "" && c.GetString("base_path") != mainBasePath) ||
 		session.IsResellerLogin(c)
-
 	if isReseller {
 		logger.Infof("Reseller logged out successfully")
 		if err := session.ClearResellerSession(c); err != nil {
@@ -324,7 +319,7 @@ func (a *IndexController) logout(c *gin.Context) {
 	} else {
 		user := session.GetLoginUser(c)
 		if user != nil {
-			logger.Infof("%s logged out successfully", user.Username)
+			logger.Infof("logged out successfully: username=%q", user.Username)
 		}
 		if err := session.ClearAdminSession(c); err != nil {
 			logger.Warning("Unable to clear admin session on logout:", err)
@@ -349,7 +344,5 @@ func (a *IndexController) csrfToken(c *gin.Context) {
 // getTwoFactorEnable retrieves the current status of two-factor authentication.
 func (a *IndexController) getTwoFactorEnable(c *gin.Context) {
 	status, err := a.settingService.GetTwoFactorEnable()
-	if err == nil {
-		jsonObj(c, status, nil)
-	}
+	jsonObj(c, status, err)
 }

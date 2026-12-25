@@ -1,10 +1,10 @@
 ---
 title: 分享链接
-description: D-UI 的分享链接格式（vless、vmess、trojan、ss、hysteria2、mtproto）、备注模板变量，以及一个浏览器内的链接检查器。
+description: 3x-ui 的分享链接格式（vless、vmess、trojan、ss、hysteria2、mtproto）、备注模板变量，以及一个浏览器内的链接检查器。
 icon: Link
 ---
 
-D-UI 会为每个客户端生成一个**分享链接**（以及二维码）。v2rayNG、Hiddify、Mihomo
+3x-ui 会为每个客户端生成一个**分享链接**（以及二维码）。v2rayNG、Hiddify、Mihomo
 等客户端应用通过导入这些链接来完成自身配置。
 
 ## 链接格式
@@ -17,6 +17,7 @@ D-UI 会为每个客户端生成一个**分享链接**（以及二维码）。v2
 | `ss://`        | `ss://<userinfo>@<host>:<port>?<params>#<remark>` (SIP002; Shadowsocks-2022 uses percent-encoded userinfo) |
 | `hysteria2://` | `hysteria2://<auth>@<host>:<port>?<params>#<remark>`            |
 | `tg://proxy`   | `tg://proxy?server=…&port=…&secret=…` (MTProto)                 |
+| `masque://`    | `masque://<host>:<port>?<params>#<remark>`（v2rayNG 格式；客户端凭据放在 `headers` 参数中） |
 
 查询参数承载传输和安全设置——`security`、`sni`、`fp`、`pbk`、`sid`、`spx`、`flow`、
 `type`、`path`、`host`、`alpn` 等。

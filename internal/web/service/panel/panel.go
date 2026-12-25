@@ -19,6 +19,7 @@ import (
 
 	"github.com/mdaltoon10/D-UI/v3/internal/config"
 	"github.com/mdaltoon10/D-UI/v3/internal/logger"
+	"github.com/mdaltoon10/D-UI/v3/internal/util/version"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/global"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/service"
 )
@@ -42,6 +43,7 @@ type PanelUpdateInfo struct {
 const (
 	panelUpdaterURL      = "https://raw.githubusercontent.com/mdaltoon10/D-UI/main/update.sh"
 	maxPanelUpdaterBytes = 2 << 20
+	maxPanelReleaseBytes = 2 << 20
 	// devReleaseTag is the fixed-tag rolling pre-release the CI force-moves to the
 	// newest main commit; the dev update channel installs from it.
 	devReleaseTag = "dev-latest"
@@ -244,39 +246,31 @@ func (s *PanelService) startUpdate(useDev bool) (int64, error) {
 	updateTag := ""
 	if useDev {
 		updateTag = devReleaseTag
-	} else {
-		// Fetch the latest stable version to avoid update.sh hitting GitHub API rate limits or proxy blocks
-		if latest, err := fetchLatestPanelVersion(); err == nil && latest != "" {
-			updateTag = latest
-		}
 	}
-	proxyUrl := (&service.SettingService{}).PanelEgressProxyURL()
 	updateScript := fmt.Sprintf("set -e; trap 'rm -f %s' EXIT; %s %s", shellQuote(scriptPath), shellQuote(bash), shellQuote(scriptPath))
-	runIDEnv := "DUI_UPDATE_RUN_ID=" + strconv.FormatInt(runID, 10)
-	statusFileEnv := "DUI_UPDATE_STATUS_FILE=" + statusFile
+	runIDEnv := "XUI_UPDATE_RUN_ID=" + strconv.FormatInt(runID, 10)
+	statusFileEnv := "XUI_UPDATE_STATUS_FILE=" + statusFile
+	// update.sh sends its curl downloads through the panel egress bridge. With socks5h the
+	// proxy resolves GitHub's hostnames, since this server's own DNS may be filtered.
+	egressEnv := "XUI_UPDATE_PROXY=" + strings.Replace((&service.SettingService{}).PanelEgressProxyURL(), "socks5://", "socks5h://", 1)
+	proxyEnv := updateProxyEnvVars()
 
 	if systemdRun, err := exec.LookPath("systemd-run"); err == nil {
 		unitName := fmt.Sprintf("d-ui-web-update-%d", time.Now().Unix())
-		cmdArgs := []string{
+		args := []string{
 			"--unit", unitName,
-			"--setenv", "DUI_MAIN_FOLDER=" + mainFolder,
-			"--setenv", "DUI_SERVICE=" + serviceFolder,
-			"--setenv", "DUI_UPDATE_TAG=" + updateTag,
+			"--setenv", "XUI_MAIN_FOLDER=" + mainFolder,
+			"--setenv", "XUI_SERVICE=" + serviceFolder,
+			"--setenv", "XUI_UPDATE_TAG=" + updateTag,
 			"--setenv", runIDEnv,
 			"--setenv", statusFileEnv,
+			"--setenv", egressEnv,
 		}
-		if proxyUrl != "" {
-			cmdArgs = append(cmdArgs,
-				"--setenv", "http_proxy="+proxyUrl,
-				"--setenv", "https_proxy="+proxyUrl,
-				"--setenv", "all_proxy="+proxyUrl,
-				"--setenv", "HTTP_PROXY="+proxyUrl,
-				"--setenv", "HTTPS_PROXY="+proxyUrl,
-				"--setenv", "ALL_PROXY="+proxyUrl,
-			)
+		for _, kv := range proxyEnv {
+			args = append(args, "--setenv", kv)
 		}
-		cmdArgs = append(cmdArgs, bash, "-lc", updateScript)
-		cmd := exec.CommandContext(context.Background(), systemdRun, cmdArgs...)
+		args = append(args, bash, "-lc", updateScript)
+		cmd := exec.CommandContext(context.Background(), systemdRun, args...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			output := strings.TrimSpace(string(out))
@@ -294,24 +288,14 @@ func (s *PanelService) startUpdate(useDev bool) (int64, error) {
 	}
 
 	cmd := exec.CommandContext(context.Background(), bash, "-lc", updateScript)
-	cmdEnv := append(os.Environ(),
-		"DUI_MAIN_FOLDER="+mainFolder,
-		"DUI_SERVICE="+serviceFolder,
-		"DUI_UPDATE_TAG="+updateTag,
+	cmd.Env = append(os.Environ(),
+		"XUI_MAIN_FOLDER="+mainFolder,
+		"XUI_SERVICE="+serviceFolder,
+		"XUI_UPDATE_TAG="+updateTag,
 		runIDEnv,
 		statusFileEnv,
+		egressEnv,
 	)
-	if proxyUrl != "" {
-		cmdEnv = append(cmdEnv,
-			"http_proxy="+proxyUrl,
-			"https_proxy="+proxyUrl,
-			"all_proxy="+proxyUrl,
-			"HTTP_PROXY="+proxyUrl,
-			"HTTPS_PROXY="+proxyUrl,
-			"ALL_PROXY="+proxyUrl,
-		)
-	}
-	cmd.Env = cmdEnv
 	setDetachedProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		_ = os.Remove(scriptPath)
@@ -324,6 +308,18 @@ func (s *PanelService) startUpdate(useDev bool) (int64, error) {
 	recordUpdatePID(cmd.Process.Pid)
 	launched = true
 	return runID, nil
+}
+
+// updateProxyEnvVars forwards ambient proxy env vars to systemd-run's child,
+// which (unlike the bash fallback) inherits nothing but --setenv.
+func updateProxyEnvVars() []string {
+	var out []string
+	for _, key := range []string{"https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "http_proxy", "HTTP_PROXY", "no_proxy", "NO_PROXY"} {
+		if v := os.Getenv(key); v != "" {
+			out = append(out, key+"="+v)
+		}
+	}
+	return out
 }
 
 // acquireUpdateSlot claims the single in-flight-update slot for runID. It
@@ -460,7 +456,7 @@ func fetchPanelRelease(tag string) (*service.Release, error) {
 	}
 
 	var release service.Release
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxPanelReleaseBytes)).Decode(&release); err != nil {
 		return nil, err
 	}
 	return &release, nil
@@ -515,7 +511,7 @@ func commitsEqual(a, b string) bool {
 }
 
 func resolveUpdateFolders() (string, string) {
-	mainFolder := os.Getenv("DUI_MAIN_FOLDER")
+	mainFolder := os.Getenv("XUI_MAIN_FOLDER")
 	if mainFolder == "" {
 		if exePath, err := os.Executable(); err == nil {
 			mainFolder = filepath.Dir(exePath)
@@ -525,7 +521,7 @@ func resolveUpdateFolders() (string, string) {
 		mainFolder = "/usr/local/d-ui"
 	}
 
-	serviceFolder := os.Getenv("DUI_SERVICE")
+	serviceFolder := os.Getenv("XUI_SERVICE")
 	if serviceFolder == "" {
 		serviceFolder = "/etc/systemd/system"
 	}
@@ -533,48 +529,11 @@ func resolveUpdateFolders() (string, string) {
 }
 
 func isNewerVersion(latest string, current string) bool {
-	cmp, ok := compareVersionStrings(latest, current)
+	cmp, ok := version.Compare(latest, current)
 	if !ok {
-		return normalizeVersionTag(latest) != normalizeVersionTag(current)
+		return version.Normalize(latest) != version.Normalize(current)
 	}
 	return cmp > 0
-}
-
-func compareVersionStrings(a string, b string) (int, bool) {
-	aParts, okA := parseVersionParts(a)
-	bParts, okB := parseVersionParts(b)
-	if !okA || !okB {
-		return 0, false
-	}
-	for i := range len(aParts) {
-		if aParts[i] > bParts[i] {
-			return 1, true
-		}
-		if aParts[i] < bParts[i] {
-			return -1, true
-		}
-	}
-	return 0, true
-}
-
-func parseVersionParts(version string) ([3]int, bool) {
-	var result [3]int
-	parts := strings.Split(normalizeVersionTag(version), ".")
-	if len(parts) != 3 {
-		return result, false
-	}
-	for i, part := range parts {
-		n, err := strconv.Atoi(part)
-		if err != nil {
-			return result, false
-		}
-		result[i] = n
-	}
-	return result, true
-}
-
-func normalizeVersionTag(version string) string {
-	return strings.TrimPrefix(strings.TrimSpace(version), "v")
 }
 
 func shellQuote(value string) string {

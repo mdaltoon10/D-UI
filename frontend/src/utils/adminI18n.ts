@@ -81,6 +81,7 @@ export interface AdminTranslations {
   detachClientsIb: string;
   deleteReseller: string;
   deleteResellerConfirm: string;
+  deleteResellerSuccess?: string;
   totalClientsConsumed: string;
 
   // Details Modal

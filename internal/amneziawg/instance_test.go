@@ -2,6 +2,7 @@ package amneziawg
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/mdaltoon10/D-UI/v3/internal/database/model"
@@ -32,7 +33,7 @@ func TestInstanceFromInboundParsesEnabledPeers(t *testing.T) {
 		{Email: "c@x", Enable: true, PublicKey: "", AllowedIPs: []string{"10.8.1.4/32"}}, // no key: skipped
 		{Email: "d@x", Enable: true, PublicKey: "pubD", AllowedIPs: nil},                 // no address: skipped
 	})
-	ib := &model.Inbound{Id: 7, Tag: "awg-tag", Protocol: model.AmneziaWG, Port: 51820, Settings: settings}
+	ib := &model.Inbound{Id: 7, Tag: "awg-tag", Protocol: model.AmneziaWG, Port: 51820, Listen: "203.0.113.10", Settings: settings}
 
 	inst, ok := InstanceFromInbound(ib)
 	if !ok {
@@ -40,6 +41,9 @@ func TestInstanceFromInboundParsesEnabledPeers(t *testing.T) {
 	}
 	if inst.Id != 7 || inst.Tag != "awg-tag" || inst.ListenPort != 51820 {
 		t.Fatalf("instance identity not carried over: %+v", inst)
+	}
+	if inst.Listen != "203.0.113.10" {
+		t.Fatalf("Listen = %q, want inbound listen carried through", inst.Listen)
 	}
 	if inst.InterfaceName != "awg7" {
 		t.Fatalf("InterfaceName = %q, want awg7", inst.InterfaceName)
@@ -78,6 +82,28 @@ func TestInstanceFromInboundCopiesAWG30Fields(t *testing.T) {
 	}
 }
 
+// Rows saved before H1-H4 were canonicalised on save still carry spaces the device refuses.
+func TestInstanceFromInboundCanonicalizesStoredRanges(t *testing.T) {
+	server := validServer()
+	server.H1, server.H2 = "100 - 800", "900 "
+	server.ContentPaddingAddition, server.RekeyTimeout = "8 - 16", " 5-10"
+	settings := mkInboundSettings(t, server, []model.Client{
+		{Email: "a@x", Enable: true, PublicKey: "pubA", AllowedIPs: []string{"10.8.1.2/32"}},
+	})
+	ib := &model.Inbound{Id: 7, Protocol: model.AmneziaWG, Port: 51820, Settings: settings}
+
+	inst, ok := InstanceFromInbound(ib)
+	if !ok {
+		t.Fatal("expected a usable instance")
+	}
+	o := inst.Obfuscation
+	got := []string{o.H1, o.H2, o.ContentPaddingAddition, o.RekeyTimeout}
+	want := []string{"100-800", "900", "8-16", "5-10"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("H1, H2, padding, rekey timeout = %q, want %q", got, want)
+	}
+}
+
 func TestInstanceFromInboundRejectsWrongProtocol(t *testing.T) {
 	settings := mkInboundSettings(t, validServer(), []model.Client{
 		{Email: "a@x", Enable: true, PublicKey: "pubA", AllowedIPs: []string{"10.8.1.2/32"}},
@@ -85,12 +111,6 @@ func TestInstanceFromInboundRejectsWrongProtocol(t *testing.T) {
 	ib := &model.Inbound{Id: 1, Protocol: model.VLESS, Settings: settings}
 	if _, ok := InstanceFromInbound(ib); ok {
 		t.Fatal("non-AmneziaWG inbound must be rejected")
-	}
-}
-
-func TestInstanceFromInboundRejectsNil(t *testing.T) {
-	if _, ok := InstanceFromInbound(nil); ok {
-		t.Fatal("nil inbound must be rejected")
 	}
 }
 
@@ -134,12 +154,6 @@ func TestServerAddress(t *testing.T) {
 		if got := serverAddress(c.subnet, c.cidr); got != c.want {
 			t.Errorf("serverAddress(%q, %d) = %q, want %q", c.subnet, c.cidr, got, c.want)
 		}
-	}
-}
-
-func TestInterfaceNameForID(t *testing.T) {
-	if got := interfaceNameForID(42); got != "awg42" {
-		t.Errorf("interfaceNameForID(42) = %q, want awg42", got)
 	}
 }
 

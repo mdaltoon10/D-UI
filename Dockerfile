@@ -1,4 +1,37 @@
 # ========================================================
+# Stage: Frontend (Vite)
+# ========================================================
+FROM --platform=$BUILDPLATFORM node:26-alpine AS frontend
+WORKDIR /src/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+COPY internal/web/translation /src/internal/web/translation
+RUN npm run build
+
+# ========================================================
+# Stage: Builder
+# ========================================================
+FROM golang:1.27-alpine AS builder
+WORKDIR /app
+ARG TARGETARCH
+ARG TARGETVARIANT
+
+RUN apk --no-cache --update add \
+  build-base \
+  gcc \
+  curl \
+  unzip
+
+COPY . .
+COPY --from=frontend /src/internal/web/dist ./internal/web/dist
+
+ENV CGO_ENABLED=1
+ENV CGO_CFLAGS="-D_LARGEFILE64_SOURCE"
+RUN go build -ldflags "-w -s" -o build/d-ui .
+RUN ./DockerInit.sh "$TARGETARCH" "$TARGETVARIANT"
+
+# ========================================================
 # Stage: Final Image of d-ui
 # ========================================================
 FROM alpine
@@ -13,18 +46,11 @@ RUN apk add --no-cache --update \
   curl \
   openssl
 
-# Target architecture is injected automatically by Docker Buildx
-ARG TARGETARCH
-ARG TARGETVARIANT
+COPY --from=builder /app/build/ /app/
+COPY --from=builder /app/DockerEntrypoint.sh /app/
+COPY --from=builder /app/d-ui.sh /usr/bin/d-ui
+COPY --from=builder /app/internal/web/translation /app/internal/web/translation
 
-# Copy the prebuilt files directly based on TARGETARCH and TARGETVARIANT
-COPY prebuilt/${TARGETARCH}${TARGETVARIANT:+/$TARGETVARIANT}/d-ui /app/d-ui
-COPY prebuilt/${TARGETARCH}${TARGETVARIANT:+/$TARGETVARIANT}/bin/ /app/bin/
-
-# Copy the static repository files directly from the build context
-COPY DockerEntrypoint.sh /app/DockerEntrypoint.sh
-COPY d-ui.sh /usr/bin/d-ui
-COPY internal/web/translation /app/internal/web/translation
 
 # Configure fail2ban
 RUN rm -f /etc/fail2ban/jail.d/alpine-ssh.conf \
@@ -38,13 +64,12 @@ RUN chmod +x \
   /app/d-ui \
   /usr/bin/d-ui
 
-ENV DUI_IN_DOCKER="true"
-ENV DUI_MAIN_FOLDER="/app"
-ENV DUI_ENABLE_FAIL2BAN="true"
-ENV DUI_DB_TYPE=""
-ENV DUI_DB_DSN=""
+ENV XUI_IN_DOCKER="true"
+ENV XUI_MAIN_FOLDER="/app"
+ENV XUI_ENABLE_FAIL2BAN="true"
+ENV XUI_DB_TYPE=""
+ENV XUI_DB_DSN=""
 EXPOSE 2053
 VOLUME [ "/etc/d-ui" ]
 CMD [ "./d-ui" ]
 ENTRYPOINT [ "/app/DockerEntrypoint.sh" ]
-

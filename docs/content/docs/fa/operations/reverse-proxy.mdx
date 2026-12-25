@@ -1,6 +1,6 @@
 ---
 title: پراکسی معکوس
-description: قرار دادن پنل و اشتراک D-UI پشت Nginx یا Caddy همراه با TLS از Let's Encrypt.
+description: قرار دادن پنل و اشتراک 3x-ui پشت Nginx یا Caddy همراه با TLS از Let's Encrypt.
 icon: Waypoints
 ---
 
@@ -38,7 +38,9 @@ Caddy گواهی‌ها را برای شما دریافت و تمدید می‌�
 
 ```text title="Caddyfile"
 panel.example.com {
-    reverse_proxy 127.0.0.1:2053
+    reverse_proxy 127.0.0.1:2053 {
+        header_up X-Real-IP {remote_host}
+    }
 }
 ```
 

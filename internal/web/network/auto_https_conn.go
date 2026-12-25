@@ -1,4 +1,4 @@
-// Package network provides network utilities for the d-ui web panel,
+// Package network provides network utilities for the 3x-ui web panel,
 // including automatic HTTP to HTTPS redirection functionality.
 package network
 
@@ -46,8 +46,9 @@ func (c *AutoHttpsConn) readRequest() bool {
 	}
 	resp := http.Response{
 		Header: http.Header{},
+
+		StatusCode: http.StatusTemporaryRedirect,
 	}
-	resp.StatusCode = http.StatusTemporaryRedirect
 	location := fmt.Sprintf("https://%v%v", request.Host, request.RequestURI)
 	resp.Header.Set("Location", location)
 	_ = resp.Write(c.Conn)

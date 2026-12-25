@@ -1,14 +1,24 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Alert, Modal, Select, Typography } from 'antd';
+import { Alert, Modal, Select, Typography, message } from 'antd';
 
-import { SelectAllClearButtons } from '@/components/form';
+import { SelectAllClearButtons, selectTagRender } from '@/components/form';
 import type { InboundOption } from '@/hooks/useClients';
 import { formatInboundLabel } from '@/lib/inbounds/label';
 import type { BulkDetachResult } from '@/schemas/client';
-import { getMessage } from '@/utils/messageBus';
 
-const MULTI_USER_PROTOCOLS = new Set(['vmess', 'vless', 'trojan', 'hysteria', 'shadowsocks']);
+const MULTI_USER_PROTOCOLS = new Set([
+  'vmess',
+  'vless',
+  'trojan',
+  'hysteria',
+  'shadowsocks',
+  'wireguard',
+  'mtproto',
+  'amneziawg',
+  'tuic',
+  'masque',
+]);
 
 interface BulkDetachInboundsModalProps {
   open: boolean;
@@ -26,12 +36,17 @@ export default function BulkDetachInboundsModal({
   onSubmit,
 }: BulkDetachInboundsModalProps) {
   const { t } = useTranslation();
+  const [messageApi, messageContextHolder] = message.useMessage();
   const [targetIds, setTargetIds] = useState<number[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
+  // React resets this during render rather than in an effect so the modal's
+  // first open frame already shows cleared fields.
+  const [wasOpen, setWasOpen] = useState(false);
+  if (open !== wasOpen) {
+    setWasOpen(open);
     if (open) setTargetIds([]);
-  }, [open]);
+  }
 
   const targetOptions = useMemo(() => {
     return (inbounds || [])
@@ -52,11 +67,11 @@ export default function BulkDetachInboundsModal({
       const skipped = result.skipped?.length ?? 0;
       const errors = result.errors?.length ?? 0;
       if (errors > 0) {
-        getMessage().warning(
+        messageApi.warning(
           t('pages.clients.detachFromInboundsResultMixed', { detached, skipped, errors }),
         );
       } else {
-        getMessage().success(t('pages.clients.detachFromInboundsResult', { detached, skipped }));
+        messageApi.success(t('pages.clients.detachFromInboundsResult', { detached, skipped }));
       }
       onOpenChange(false);
     } finally {
@@ -66,6 +81,7 @@ export default function BulkDetachInboundsModal({
 
   return (
     <>
+      {messageContextHolder}
       <Modal
         open={open}
         title={t('pages.clients.detachFromInboundsTitle', { count })}
@@ -90,12 +106,14 @@ export default function BulkDetachInboundsModal({
             />
             <Select
               mode="multiple"
+              tagRender={selectTagRender}
               style={{ width: '100%' }}
               value={targetIds}
               onChange={setTargetIds}
               options={targetOptions}
               placeholder={t('pages.clients.detachFromInboundsTargets')}
-              optionFilterProp="label"
+              aria-label={t('pages.clients.detachFromInboundsTargets')}
+              showSearch={{ optionFilterProp: 'label' }}
               autoFocus
             />
           </>

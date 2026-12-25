@@ -1,6 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Card, Col, ConfigProvider, Layout, Modal, Result, Row, Spin, Statistic, message } from 'antd';
+import {
+  Button,
+  Card,
+  Col,
+  ConfigProvider,
+  Layout,
+  Modal,
+  Result,
+  Row,
+  Spin,
+  Statistic,
+  message,
+} from 'antd';
 import { CheckCircleOutlined, GlobalOutlined, StopOutlined } from '@ant-design/icons';
 
 import { useTheme } from '@/hooks/useTheme';
@@ -10,21 +22,9 @@ import { useHostMutations } from '@/api/queries/useHostMutations';
 import { useInboundOptions } from '@/api/queries/useInboundOptions';
 import AppSidebar from '@/layouts/AppSidebar';
 import { setMessageInstance } from '@/utils/messageBus';
-import type { HostFormValues } from '@/schemas/api/host';
-import HostList from './HostList';
+import type { BulkAddHostValues } from '@/schemas/api/host';
+import HostList, { sortHosts } from './HostList';
 import HostFormModal from './HostFormModal';
-
-// Hosts for one inbound in render order — used to compute a reorder payload.
-function inboundHostsInOrder(hosts: HostRecord[], inboundId: number): HostRecord[] {
-  return hosts
-    .filter((h) => h.inboundId === inboundId)
-    .sort((a, b) => {
-      const sa = a.sortOrder ?? 0;
-      const sb = b.sortOrder ?? 0;
-      if (sa !== sb) return sa - sb;
-      return a.id - b.id;
-    });
-}
 
 export default function HostsPage() {
   const { t } = useTranslation();
@@ -32,16 +32,48 @@ export default function HostsPage() {
   const { isMobile } = useMediaQuery();
   const [modal, modalContextHolder] = Modal.useModal();
   const [messageApi, messageContextHolder] = message.useMessage();
-  useEffect(() => { setMessageInstance(messageApi); }, [messageApi]);
+  useEffect(() => {
+    setMessageInstance(messageApi);
+  }, [messageApi]);
 
   const { hosts, loading, fetched, fetchError, refetch } = useHostsQuery();
-  const { create, update, remove, setEnable, reorder, bulkSetEnable, bulkDel } = useHostMutations();
+  const { bulkCreate, update, remove, setEnable, reorder, bulkSetEnable, bulkDel } =
+    useHostMutations();
   const { data: inboundOptions = [] } = useInboundOptions();
 
   const [formOpen, setFormOpen] = useState(false);
   const [formMode, setFormMode] = useState<'add' | 'edit'>('add');
   const [formHost, setFormHost] = useState<HostRecord | null>(null);
-  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
+  const [pendingOrder, setPendingOrder] = useState<string[] | null>(null);
+  const savingOrder = useRef(false);
+  const visibleHosts = useMemo(
+    () =>
+      pendingOrder
+        ? hosts.map((h) => ({ ...h, sortOrder: pendingOrder.indexOf(h.groupId) }))
+        : hosts,
+    [hosts, pendingOrder],
+  );
+
+  const onReorder = useCallback(
+    async (groupIds: string[]) => {
+      const current = sortHosts(hosts).map((h) => h.groupId);
+      if (savingOrder.current || current.every((id, i) => id === groupIds[i])) return;
+      savingOrder.current = true;
+      setPendingOrder(groupIds);
+      try {
+        const msg = await reorder(groupIds);
+        if (msg?.success) messageApi.success(t('pages.hosts.toasts.update'));
+        else messageApi.error(msg?.msg || t('somethingWentWrong'));
+      } catch {
+        messageApi.error(t('somethingWentWrong'));
+      } finally {
+        savingOrder.current = false;
+        setPendingOrder(null);
+      }
+    },
+    [hosts, reorder, messageApi, t],
+  );
 
   const onAdd = useCallback(() => {
     setFormMode('add');
@@ -55,62 +87,77 @@ export default function HostsPage() {
     setFormOpen(true);
   }, []);
 
-  const onSave = useCallback(async (payload: Partial<HostFormValues>) => {
-    if (formMode === 'edit' && formHost?.id) {
-      return update(formHost.id, payload);
-    }
-    return create(payload);
-  }, [formMode, formHost, update, create]);
+  const onSave = useCallback(
+    async (payload: BulkAddHostValues) => {
+      if (formMode === 'edit' && formHost?.groupId) {
+        return update(formHost.groupId, payload);
+      }
+      return bulkCreate(payload);
+    },
+    [formMode, formHost, update, bulkCreate],
+  );
 
-  const onDelete = useCallback((host: HostRecord) => {
-    modal.confirm({
-      title: t('pages.hosts.deleteConfirmTitle', { name: host.remark }),
-      okText: t('delete'),
-      okType: 'danger',
-      cancelText: t('cancel'),
-      onOk: async () => {
-        const msg = await remove(host.id);
-        if (msg?.success) messageApi.success(t('pages.hosts.toasts.delete'));
-      },
-    });
-  }, [modal, t, remove, messageApi]);
+  const onDelete = useCallback(
+    (host: HostRecord) => {
+      modal.confirm({
+        title: t('pages.hosts.deleteConfirmTitle', { name: host.remark }),
+        okText: t('delete'),
+        okType: 'danger',
+        cancelText: t('cancel'),
+        onOk: async () => {
+          const msg = await remove(host.groupId);
+          if (msg?.success) messageApi.success(t('pages.hosts.toasts.delete'));
+        },
+      });
+    },
+    [modal, t, remove, messageApi],
+  );
 
-  const onToggleEnable = useCallback(async (host: HostRecord, next: boolean) => {
-    await setEnable(host.id, next);
-  }, [setEnable]);
+  const onToggleEnable = useCallback(
+    async (host: HostRecord, next: boolean) => {
+      await setEnable(host.groupId, next);
+    },
+    [setEnable],
+  );
 
-  const onMove = useCallback(async (host: HostRecord, dir: 'up' | 'down') => {
-    const group = inboundHostsInOrder(hosts, host.inboundId);
-    const idx = group.findIndex((h) => h.id === host.id);
-    const swapWith = dir === 'up' ? idx - 1 : idx + 1;
-    if (idx < 0 || swapWith < 0 || swapWith >= group.length) return;
-    const ids = group.map((h) => h.id);
-    [ids[idx], ids[swapWith]] = [ids[swapWith], ids[idx]];
-    await reorder(ids);
-  }, [hosts, reorder]);
+  const onMove = useCallback(
+    async (host: HostRecord, dir: 'up' | 'down') => {
+      const sorted = sortHosts(hosts);
+      const idx = sorted.findIndex((h) => h.groupId === host.groupId);
+      const swapWith = dir === 'up' ? idx - 1 : idx + 1;
+      if (idx < 0 || swapWith < 0 || swapWith >= sorted.length) return;
+      const groupIds = sorted.map((h) => h.groupId);
+      [groupIds[idx], groupIds[swapWith]] = [groupIds[swapWith], groupIds[idx]];
+      await onReorder(groupIds);
+    },
+    [hosts, onReorder],
+  );
 
-  const onBulkEnable = useCallback(async (enable: boolean) => {
-    if (selectedIds.length === 0) return;
-    const msg = await bulkSetEnable(selectedIds, enable);
-    if (msg?.success) setSelectedIds([]);
-  }, [selectedIds, bulkSetEnable]);
+  const onBulkEnable = useCallback(
+    async (enable: boolean) => {
+      if (selectedGroupIds.length === 0) return;
+      const msg = await bulkSetEnable(selectedGroupIds, enable);
+      if (msg?.success) setSelectedGroupIds([]);
+    },
+    [selectedGroupIds, bulkSetEnable],
+  );
 
   const onBulkDelete = useCallback(() => {
-    if (selectedIds.length === 0) return;
+    if (selectedGroupIds.length === 0) return;
     modal.confirm({
-      title: t('pages.hosts.bulkDeleteConfirm', { count: selectedIds.length }),
+      title: t('pages.hosts.bulkDeleteConfirm', { count: selectedGroupIds.length }),
       okText: t('delete'),
       okType: 'danger',
       cancelText: t('cancel'),
       onOk: async () => {
-        const msg = await bulkDel(selectedIds);
+        const msg = await bulkDel(selectedGroupIds);
         if (msg?.success) {
           messageApi.success(t('pages.hosts.toasts.delete'));
-          setSelectedIds([]);
+          setSelectedGroupIds([]);
         }
       },
     });
-  }, [selectedIds, modal, t, bulkDel, messageApi]);
+  }, [selectedGroupIds, modal, t, bulkDel, messageApi]);
 
   const summary = useMemo(() => {
     const total = hosts.length;
@@ -133,7 +180,7 @@ export default function HostsPage() {
         <AppSidebar />
         <Layout className="content-shell">
           <Layout.Content id="content-layout" className="content-area">
-            <Spin spinning={!fetched} delay={200} size="large">
+            <Spin aria-live="off" spinning={!fetched} delay={200} size="large">
               {!fetched ? (
                 <div className="loading-spacer" />
               ) : fetchError ? (
@@ -141,7 +188,11 @@ export default function HostsPage() {
                   status="error"
                   title={t('somethingWentWrong')}
                   subTitle={fetchError}
-                  extra={<Button type="primary" loading={loading} onClick={() => refetch()}>{t('refresh')}</Button>}
+                  extra={
+                    <Button type="primary" loading={loading} onClick={() => refetch()}>
+                      {t('refresh')}
+                    </Button>
+                  }
                 />
               ) : (
                 <Row gutter={[isMobile ? 8 : 16, isMobile ? 8 : 12]}>
@@ -152,21 +203,31 @@ export default function HostsPage() {
                           <Statistic
                             title={t('pages.hosts.summary.total')}
                             value={String(summary.total)}
-                            prefix={<GlobalOutlined />}
+                            prefix={<GlobalOutlined aria-hidden />}
                           />
                         </Col>
                         <Col xs={8} sm={8} md={8}>
                           <Statistic
                             title={t('pages.hosts.summary.enabled')}
                             value={String(summary.enabled)}
-                            prefix={<CheckCircleOutlined style={{ color: 'var(--ant-color-success)' }} />}
+                            prefix={
+                              <CheckCircleOutlined
+                                aria-hidden
+                                style={{ color: 'var(--ant-color-success)' }}
+                              />
+                            }
                           />
                         </Col>
                         <Col xs={8} sm={8} md={8}>
                           <Statistic
                             title={t('pages.hosts.summary.disabled')}
                             value={String(summary.disabled)}
-                            prefix={<StopOutlined style={{ color: 'var(--ant-color-text-quaternary)' }} />}
+                            prefix={
+                              <StopOutlined
+                                aria-hidden
+                                style={{ color: 'var(--ant-color-text-quaternary)' }}
+                              />
+                            }
                           />
                         </Col>
                       </Row>
@@ -175,17 +236,19 @@ export default function HostsPage() {
 
                   <Col span={24}>
                     <HostList
-                      hosts={hosts}
+                      hosts={visibleHosts}
                       inboundOptions={inboundOptions}
                       loading={loading}
                       isMobile={isMobile}
-                      selectedIds={selectedIds}
-                      onSelectionChange={setSelectedIds}
+                      selectedGroupIds={selectedGroupIds}
+                      onSelectionChange={setSelectedGroupIds}
                       onAdd={onAdd}
                       onEdit={onEdit}
                       onDelete={onDelete}
                       onToggleEnable={onToggleEnable}
                       onMove={onMove}
+                      onReorder={onReorder}
+                      reordering={pendingOrder !== null}
                       onBulkEnable={onBulkEnable}
                       onBulkDelete={onBulkDelete}
                     />
@@ -201,6 +264,7 @@ export default function HostsPage() {
           mode={formMode}
           host={formHost}
           inboundOptions={inboundOptions}
+          existingHosts={hosts}
           save={onSave}
           onOpenChange={setFormOpen}
         />

@@ -5,6 +5,7 @@ package sub
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"io/fs"
 	"net"
@@ -54,6 +55,7 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	gin.SetMode(gin.ReleaseMode)
 
 	engine := gin.Default()
+	engine.Use(middleware.DatabaseWork(service.BeginDatabaseWork))
 
 	subDomain, err := s.settingService.GetSubDomain()
 	if err != nil {
@@ -61,7 +63,11 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	}
 
 	if subDomain != "" {
-		engine.Use(middleware.DomainValidatorMiddleware(subDomain))
+		trustedProxyCIDRs := service.DefaultTrustedProxyCIDRs
+		if value, err := s.settingService.GetTrustedProxyCIDRs(); err == nil && strings.TrimSpace(value) != "" {
+			trustedProxyCIDRs = value
+		}
+		engine.Use(middleware.DomainValidatorMiddleware(subDomain, trustedProxyCIDRs))
 	}
 
 	LinksPath, err := s.settingService.GetSubPath()
@@ -140,6 +146,25 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 		SubUpdates = "10"
 	}
 
+	// Off by default; an unreadable limit falls back to the default instead of failing the start.
+	subRateLimitEnable, err := s.settingService.GetSubRateLimitEnable()
+	if err != nil {
+		return nil, err
+	}
+	var subRateLimiterInst *subRateLimiter
+	subRateTrustedCIDRs := service.DefaultTrustedProxyCIDRs
+	if subRateLimitEnable {
+		subRateLimit, err := s.settingService.GetSubRateLimit()
+		if err != nil || subRateLimit < 1 {
+			subRateLimit = subRateLimitDefaultPerMinute
+		}
+		subRateLimit = min(subRateLimit, subRateLimitMaxPerMinute)
+		subRateLimiterInst = newSubRateLimiter(subRateLimit, subRateLimitWindow)
+		if value, err := s.settingService.GetTrustedProxyCIDRs(); err == nil && strings.TrimSpace(value) != "" {
+			subRateTrustedCIDRs = value
+		}
+	}
+
 	SubJsonMux, err := s.settingService.GetSubJsonMux()
 	if err != nil {
 		SubJsonMux = ""
@@ -178,6 +203,11 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	SubClashRules, err := s.settingService.GetSubClashRules()
 	if err != nil {
 		SubClashRules = ""
+	}
+
+	SubClashRemoteDNS, err := s.settingService.GetSubClashRemoteDNS()
+	if err != nil {
+		SubClashRemoteDNS = false
 	}
 
 	SubTitle, err := s.settingService.GetSubTitle()
@@ -361,6 +391,7 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 		WithSUBJsonObservatory(SubJsonObservatory),
 		WithSUBClashEnableRouting(SubClashEnableRouting),
 		WithSUBClashRules(SubClashRules),
+		WithSUBClashRemoteDNS(SubClashRemoteDNS),
 		WithSUBTitle(SubTitle),
 		WithSUBSupportURL(SubSupportUrl),
 		WithSUBProfileURL(SubProfileUrl),
@@ -373,6 +404,7 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 		WithSUBIncyConfig(incyCfg),
 		WithSUBIncyEnableRouting(SubIncyEnableRouting),
 		WithSUBIncyRoutingRules(SubIncyRoutingRules),
+		WithSUBRateLimit(subRateLimiterInst, subRateTrustedCIDRs),
 	)
 
 	return engine, nil
@@ -459,17 +491,28 @@ func (s *Server) Start() (err error) {
 
 // Stop gracefully shuts down the subscription server and closes the listener.
 func (s *Server) Stop() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return s.StopWithContext(ctx)
+}
+
+// StopWithContext drains subscription HTTP connections within the caller's deadline.
+func (s *Server) StopWithContext(ctx context.Context) error {
 	s.cancel()
+	if s.sub != nil {
+		s.sub.Close()
+	}
 
 	var err1 error
 	var err2 error
 	if s.httpServer != nil {
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer shutdownCancel()
-		err1 = s.httpServer.Shutdown(shutdownCtx)
+		err1 = s.httpServer.Shutdown(ctx)
 	}
 	if s.listener != nil {
 		err2 = s.listener.Close()
+		if errors.Is(err2, net.ErrClosed) {
+			err2 = nil
+		}
 	}
 	return common.Combine(err1, err2)
 }

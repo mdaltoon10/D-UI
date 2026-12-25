@@ -27,11 +27,12 @@ func newSPAFallbackTestEngineWithBasePath(t *testing.T, basePath string) *gin.En
 	oldDistFS := distFS
 	SetDistFS(fstest.MapFS{
 		"dist/index.html": {Data: []byte(`<!doctype html><html><head></head><body>spa shell</body></html>`)},
+		"dist/login.html": {Data: []byte(`<!doctype html><html><head></head><body>login page</body></html>`)},
 	})
 	t.Cleanup(func() { SetDistFS(oldDistFS) })
 
 	engine := gin.New()
-	engine.Use(sessions.Sessions("d-ui", cookie.NewStore([]byte("spa-fallback-test-secret"))))
+	engine.Use(sessions.Sessions("3x-ui", cookie.NewStore([]byte("spa-fallback-test-secret"))))
 	engine.Use(func(c *gin.Context) {
 		c.Set("base_path", basePath)
 		c.Set("I18n", func(_ locale.I18nType, key string, _ ...string) string { return key })
@@ -99,20 +100,29 @@ func TestPanelSPAFallbackServesAuthenticatedClientRoutes(t *testing.T) {
 func TestPanelSPAFallbackPreservesAuthSemantics(t *testing.T) {
 	engine := newSPAFallbackTestEngine(t)
 
-	t.Run("browser redirects to login", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/admin-random/panel/hosts", nil)
-		req.Header.Set("Accept", "text/html")
-		w := httptest.NewRecorder()
+	// A redirect would drop the requested page, and the login could not return to it.
+	for name, target := range map[string]string{
+		"registered page":  "/admin-random/panel/nodes",
+		"client-side page": "/admin-random/panel/hosts",
+	} {
+		t.Run("browser logs in at the requested "+name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, target, nil)
+			req.Header.Set("Accept", "text/html")
+			w := httptest.NewRecorder()
 
-		engine.ServeHTTP(w, req)
+			engine.ServeHTTP(w, req)
 
-		if w.Code != http.StatusTemporaryRedirect {
-			t.Fatalf("status = %d, want 307", w.Code)
-		}
-		if loc := w.Header().Get("Location"); loc != "/admin-random/" {
-			t.Fatalf("Location = %q, want /admin-random/", loc)
-		}
-	})
+			if w.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want 401", w.Code)
+			}
+			if body := w.Body.String(); !strings.Contains(body, "login page") || strings.Contains(body, "spa shell") {
+				t.Fatalf("body is not the login page alone: %s", body)
+			}
+			if cc := w.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
+				t.Fatalf("Cache-Control = %q, want no-store", cc)
+			}
+		})
+	}
 
 	t.Run("ajax gets json unauthorized", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/admin-random/panel/hosts", nil)
@@ -204,7 +214,7 @@ func TestPanelSPAFallbackPredicate(t *testing.T) {
 		{name: "csrf excluded", method: http.MethodGet, path: "/admin-random/panel/csrf-token", accept: "text/html"},
 		{name: "csrf descendant excluded", method: http.MethodGet, path: "/admin-random/panel/csrf-token/", accept: "text/html"},
 		{name: "file excluded", method: http.MethodGet, path: "/admin-random/panel/missing.css", accept: "text/html"},
-		{name: "outside panel served", method: http.MethodGet, path: "/admin-random/hosts", accept: "text/html", want: true},
+		{name: "outside panel excluded", method: http.MethodGet, path: "/admin-random/hosts", accept: "text/html"},
 		{name: "dotted email route param served", method: http.MethodGet, path: "/admin-random/panel/clients/user@example.com", accept: "text/html", want: true},
 		{name: "dotted version route param served", method: http.MethodGet, path: "/admin-random/panel/sub/1.2.3", accept: "text/html", want: true},
 		{name: "uppercase asset extension excluded", method: http.MethodGet, path: "/admin-random/panel/app.JS", accept: "text/html"},

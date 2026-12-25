@@ -277,7 +277,11 @@ func (a *AdminController) update(c *gin.Context) {
 	
 	var existing model.ResellerAdmin
 	var oldInboundIds []int
-	if err := database.GetDB().Where("id = ? OR username = ?", form.Id, username).First(&existing).Error; err == nil {
+	queryExisting := database.GetDB().Where("LOWER(username) = LOWER(?)", username)
+	if strings.TrimSpace(form.Id) != "" {
+		queryExisting = database.GetDB().Where("id = ?", strings.TrimSpace(form.Id))
+	}
+	if err := queryExisting.First(&existing).Error; err == nil {
 		_ = json.Unmarshal([]byte(existing.Inbounds), &oldInboundIds)
 	}
 
@@ -288,7 +292,7 @@ func (a *AdminController) update(c *gin.Context) {
 	}
 
 	// Synchronize inbounds on existing clients if inbounds changed
-	if form.Inbounds != nil && len(oldInboundIds) > 0 {
+	if form.Inbounds != nil {
 		oldMap := make(map[int]bool)
 		for _, id := range oldInboundIds {
 			oldMap[id] = true
@@ -303,7 +307,13 @@ func (a *AdminController) update(c *gin.Context) {
 				toDetach = append(toDetach, id)
 			}
 		}
-		if len(toDetach) > 0 {
+		var toAttach []int
+		for _, id := range form.Inbounds {
+			if !oldMap[id] {
+				toAttach = append(toAttach, id)
+			}
+		}
+		if len(toDetach) > 0 || len(toAttach) > 0 {
 			var clients []model.ClientRecord
 			database.GetDB().Model(&model.ClientRecord{}).Where("LOWER(created_by) = LOWER(?)", username).Find(&clients)
 			emails := make([]string, 0, len(clients))
@@ -313,9 +323,17 @@ func (a *AdminController) update(c *gin.Context) {
 				}
 			}
 			if len(emails) > 0 {
-				_, needRestart, _ := a.clientService.BulkDetach(&a.inboundService, emails, toDetach)
-				if needRestart {
-					a.xrayService.SetToNeedRestart()
+				if len(toDetach) > 0 {
+					_, needRestart, _ := a.clientService.BulkDetach(&a.inboundService, emails, toDetach)
+					if needRestart {
+						a.xrayService.SetToNeedRestart()
+					}
+				}
+				if len(toAttach) > 0 {
+					_, needRestart, _ := a.clientService.BulkAttach(&a.inboundService, emails, toAttach)
+					if needRestart {
+						a.xrayService.SetToNeedRestart()
+					}
 				}
 			}
 		}
@@ -362,7 +380,7 @@ func (a *AdminController) delete(c *gin.Context) {
 	var admin model.ResellerAdmin
 	if err := db.Where("id = ? OR username = ?", form.Id, form.Id).First(&admin).Error; err == nil {
 		var clients []model.ClientRecord
-		if err := db.Where("created_by = ?", admin.Username).Find(&clients).Error; err == nil && len(clients) > 0 {
+		if err := db.Where("LOWER(TRIM(created_by)) = LOWER(TRIM(?))", admin.Username).Find(&clients).Error; err == nil && len(clients) > 0 {
 			emails := make([]string, 0, len(clients))
 			for _, cl := range clients {
 				if cl.Email != "" {
@@ -424,7 +442,7 @@ func (a *AdminController) resetTraffic(c *gin.Context) {
 	db.Table("client_traffics").
 		Select("client_traffics.email, client_traffics.up, client_traffics.down").
 		Joins("JOIN clients ON clients.email = client_traffics.email").
-		Where("clients.created_by = ?", admin.Username).
+		Where("LOWER(TRIM(clients.created_by)) = LOWER(TRIM(?))", admin.Username).
 		Scan(&trafficRows)
 
 	if len(trafficRows) > 0 {
@@ -732,9 +750,14 @@ func (a *AdminController) selfUpdate(c *gin.Context) {
 				c.JSON(http.StatusOK, gin.H{"success": false, "msg": "Username cannot be empty"})
 				return
 			}
-			// Check unique constraint
+			// Check unique constraint against master admin and other resellers
+			var masterUser model.User
+			if err := db.Where("LOWER(username) = LOWER(?)", newU).First(&masterUser).Error; err == nil {
+				c.JSON(http.StatusOK, gin.H{"success": false, "msg": "Username is already used by the master admin"})
+				return
+			}
 			var exists int64
-			db.Model(&model.ResellerAdmin{}).Where("username = ? AND id <> ?", newU, admin.Id).Count(&exists)
+			db.Model(&model.ResellerAdmin{}).Where("LOWER(username) = LOWER(?) AND id <> ?", newU, admin.Id).Count(&exists)
 			if exists > 0 {
 				c.JSON(http.StatusOK, gin.H{"success": false, "msg": "Username already in use"})
 				return
@@ -755,6 +778,7 @@ func (a *AdminController) selfUpdate(c *gin.Context) {
 				return
 			}
 			admin.Password = hashed
+			admin.RawPassword = newP
 		}
 
 		err := db.Transaction(func(tx *gorm.DB) error {
@@ -762,7 +786,7 @@ func (a *AdminController) selfUpdate(c *gin.Context) {
 				return err
 			}
 			if oldUsername != admin.Username {
-				if err := tx.Model(&model.ClientRecord{}).Where("created_by = ?", oldUsername).Update("created_by", admin.Username).Error; err != nil {
+				if err := tx.Model(&model.ClientRecord{}).Where("LOWER(TRIM(created_by)) = LOWER(TRIM(?))", oldUsername).Update("created_by", admin.Username).Error; err != nil {
 					return err
 				}
 			}
@@ -773,8 +797,8 @@ func (a *AdminController) selfUpdate(c *gin.Context) {
 			return
 		}
 
-		// Update session reseller username if changed
-		if form.NewUsername != "" {
+		// Always keep reseller session synced with the committed username
+		if oldUsername != admin.Username {
 			_ = session.SetLoginReseller(c, admin.Id, admin.Username)
 		}
 

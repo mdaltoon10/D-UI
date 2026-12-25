@@ -1,17 +1,15 @@
-import { useTranslation } from 'react-i18next';
-import { Form, Select } from 'antd';
+import { useFormContext, useWatch } from 'react-hook-form';
+
+import ResponseFields from './response-fields';
 
 export default function BlackholeFields() {
-  const { t } = useTranslation();
+  const { control } = useFormContext();
+  const type = useWatch({ control, name: 'settings.type' }) as string | undefined;
   return (
-    <Form.Item label={t('pages.xray.outboundForm.responseType')} name={['settings', 'type']}>
-      <Select
-        options={[
-          { value: '', label: '(empty)' },
-          { value: 'none', label: 'none' },
-          { value: 'http', label: 'http' },
-        ]}
-      />
-    </Form.Item>
+    <ResponseFields
+      typeName={['settings', 'type']}
+      dataName={['settings', 'customResponseData']}
+      type={type}
+    />
   );
 }

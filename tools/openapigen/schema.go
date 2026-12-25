@@ -31,12 +31,13 @@ type Field struct {
 }
 
 type TypeRef struct {
-	Kind    TypeKind
-	Name    string
-	Element *TypeRef
-	Key     *TypeRef
-	Value   *TypeRef
-	Inner   *TypeRef
+	Kind     TypeKind
+	Name     string
+	Element  *TypeRef
+	Key      *TypeRef
+	Value    *TypeRef
+	Inner    *TypeRef
+	Variants []TypeRef
 }
 
 type TypeKind string
@@ -48,6 +49,7 @@ const (
 	KindBool    TypeKind = "boolean"
 	KindArray   TypeKind = "array"
 	KindMap     TypeKind = "map"
+	KindUnion   TypeKind = "union"
 	KindObject  TypeKind = "object"
 	KindRef     TypeKind = "ref"
 	KindUnknown TypeKind = "unknown"
@@ -66,7 +68,7 @@ func parseStructTag(raw string) (json string, validate string, example string, g
 	validate = tag.Get("validate")
 	example = tag.Get("example")
 	if g := tag.Get("gorm"); g != "" {
-		for _, part := range strings.Split(g, ";") {
+		for part := range strings.SplitSeq(g, ";") {
 			if strings.TrimSpace(part) == "-" {
 				gormHasDash = true
 			}
@@ -97,7 +99,7 @@ func parseValidateTag(tag string) []ValidateRule {
 		return nil
 	}
 	var rules []ValidateRule
-	for _, part := range strings.Split(tag, ",") {
+	for part := range strings.SplitSeq(tag, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
