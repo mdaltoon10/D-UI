@@ -477,6 +477,23 @@ export default function GeneralTab({ allSetting, updateSetting }: GeneralTabProp
                 />
               </SettingListItem>
 
+              <SettingListItem
+                paddings="small"
+                title={t('pages.settings.subShowTrafficMultiplier')}
+                badge={
+                  <DefaultSettingTag
+                    settingKey="subShowTrafficMultiplier"
+                    value={allSetting.subShowTrafficMultiplier}
+                  />
+                }
+                description={t('pages.settings.subShowTrafficMultiplierDesc')}
+              >
+                <Switch
+                  aria-label={t('pages.settings.subShowTrafficMultiplier')}
+                  checked={allSetting.subShowTrafficMultiplier}
+                  onChange={(v) => updateSetting({ subShowTrafficMultiplier: v })}
+                />
+              </SettingListItem>
               <SettingListItem paddings="small" title={t('pages.settings.language')}>
                 <Select
                   value={lang}
