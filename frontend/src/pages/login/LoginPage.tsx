@@ -13,11 +13,15 @@ import {
   message,
 } from 'antd';
 import {
+  ArrowLeftOutlined,
+  ArrowRightOutlined,
   DesktopOutlined,
   KeyOutlined,
+  LeftOutlined,
   LockOutlined,
   MoonFilled,
   MoonOutlined,
+  RightOutlined,
   SafetyOutlined,
   SunOutlined,
   TranslationOutlined,
@@ -35,8 +39,10 @@ import './LoginPage.css';
 const HEADLINE_INTERVAL_MS = 2000;
 
 type LoginForm = LoginFormValues;
+type PortalView = 'choose' | 'owner' | 'reseller';
 
 const basePath = window.X_UI_BASE_PATH || '/';
+const loadedInResellerContext = Boolean(window.X_UI_IS_RESELLER);
 
 function computeRootBase(rawBase: string): string {
   const clean = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
@@ -57,13 +63,16 @@ function computeRootBase(rawBase: string): string {
 
 const rootBase = computeRootBase(basePath);
 
-function detectInitialResellerMode(): boolean {
-  const path = window.location.pathname.toLowerCase();
-  if (path.endsWith('/portal') || path.endsWith('/portal/') || path.includes('/portal/')) {
-    return true;
+function isPortalPathname(pathname: string): boolean {
+  const path = pathname.toLowerCase();
+  return path.endsWith('/portal') || path.endsWith('/portal/') || path.includes('/portal/');
+}
+
+function detectInitialPortalView(): PortalView {
+  if (isPortalPathname(window.location.pathname) || loadedInResellerContext) {
+    return 'reseller';
   }
-  if (window.X_UI_IS_RESELLER) return true;
-  return false;
+  return 'choose';
 }
 
 export default function LoginPage() {
@@ -72,25 +81,65 @@ export default function LoginPage() {
   const [messageApi, messageContextHolder] = message.useMessage();
 
   const isFa = useMemo(() => i18n.language?.startsWith('fa'), [i18n.language]);
+  const isRtl = useMemo(() => {
+    const dir = typeof document !== 'undefined' ? document.documentElement.dir : '';
+    return dir === 'rtl' || Boolean(i18n.language?.startsWith('fa')) || Boolean(i18n.language?.startsWith('ar'));
+  }, [i18n.language]);
 
-  const [isResellerPortal, setIsResellerPortal] = useState<boolean>(detectInitialResellerMode);
+  const [portalView, setPortalView] = useState<PortalView>(detectInitialPortalView);
+  const isResellerPortal = portalView === 'reseller';
 
-  const switchPortalMode = useCallback((nextReseller: boolean) => {
-    setIsResellerPortal(nextReseller);
-    const targetPath = nextReseller ? `${rootBase}portal` : rootBase;
-    if (window.location.pathname !== targetPath) {
-      window.history.replaceState(null, '', targetPath);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!isResellerPortal) {
+  const selectPortalView = useCallback((next: PortalView) => {
+    if (next === 'owner') {
       localStorage.removeItem('daltoon_current_admin');
       sessionStorage.removeItem('daltoon_is_reseller');
       sessionStorage.removeItem('daltoon_reseller_webpath');
       localStorage.removeItem('daltoon_reseller_webpath');
+      if (loadedInResellerContext) {
+        window.location.href = rootBase;
+        return;
+      }
+      if (window.location.pathname !== rootBase) {
+        window.history.replaceState({ portalView: 'owner' }, '', rootBase);
+      }
+      setPortalView('owner');
+      return;
     }
-  }, [isResellerPortal]);
+
+    if (next === 'reseller') {
+      const targetPath = `${rootBase}portal`;
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({ portalView: 'reseller' }, '', targetPath);
+      }
+      setPortalView('reseller');
+      return;
+    }
+
+    if (loadedInResellerContext) {
+      window.location.href = rootBase;
+      return;
+    }
+    if (window.location.pathname !== rootBase) {
+      window.history.replaceState({ portalView: 'choose' }, '', rootBase);
+    }
+    setPortalView('choose');
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (loadedInResellerContext && !isPortalPathname(window.location.pathname)) {
+        window.location.href = rootBase;
+        return;
+      }
+      if (isPortalPathname(window.location.pathname)) {
+        setPortalView('reseller');
+      } else {
+        setPortalView('choose');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   useEffect(() => {
     setMessageInstance(messageApi);
@@ -118,6 +167,10 @@ export default function LoginPage() {
   }, [headlineWords.length]);
 
   useEffect(() => {
+    methods.reset({ username: '', password: '', twoFactorCode: '' });
+  }, [portalView, methods]);
+
+  useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
@@ -139,15 +192,17 @@ export default function LoginPage() {
     async (values: LoginForm) => {
       setSubmitting(true);
       try {
+        const username = values.username.trim();
         const payload = isResellerPortal
           ? {
-              username: values.username,
+              username,
               password: values.password,
               isResellerPortal: true,
               portalWebPath: 'portal',
             }
           : {
               ...values,
+              username,
               isResellerPortal: false,
             };
         const msg = await HttpUtil.post('/login', payload);
@@ -223,6 +278,8 @@ export default function LoginPage() {
       <MoonFilled aria-hidden />
     );
   const themeLabel = `${t('menu.theme')}: ${t(themeModeKey(mode, isUltra))}`;
+  const BackIcon = isRtl ? ArrowRightOutlined : ArrowLeftOutlined;
+  const ChoiceChevron = isRtl ? LeftOutlined : RightOutlined;
 
   return (
     <ConfigProvider theme={antdThemeConfig}>
@@ -271,32 +328,88 @@ export default function LoginPage() {
               <div className="login-loading">
                 <Spin size="large" />
               </div>
-            ) : (
-              <div className="login-card">
+            ) : portalView === 'choose' ? (
+              <div className="login-card login-chooser-card">
                 <div className="brand">
                   <span className="brand-name">Daltoon-UI</span>
-                  <div className="portal-switcher" role="tablist" aria-label={isFa ? 'نوع حساب' : 'Account type'}>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={!isResellerPortal}
-                      className={`portal-switch-btn owner${!isResellerPortal ? ' is-active' : ''}`}
-                      onClick={() => switchPortalMode(false)}
-                    >
-                      <UserOutlined aria-hidden />
-                      <span>{isFa ? 'ورود به حساب مالک' : 'Owner Account'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={isResellerPortal}
-                      className={`portal-switch-btn reseller${isResellerPortal ? ' is-active' : ''}`}
-                      onClick={() => switchPortalMode(true)}
-                    >
-                      <SafetyOutlined aria-hidden />
-                      <span>{isFa ? 'ورود به پورتال ادمین' : 'Admin Portal'}</span>
-                    </button>
-                  </div>
+                  <span className="brand-accent" aria-hidden="true" />
+                </div>
+                <h2 className="chooser-title">
+                  {isFa ? 'نوع ورود خود را انتخاب کنید' : 'Select your sign-in portal'}
+                </h2>
+
+                <div className="portal-choice-list">
+                  <button
+                    type="button"
+                    className="portal-choice-card owner"
+                    onClick={() => selectPortalView('owner')}
+                  >
+                    <span className="portal-choice-icon" aria-hidden="true">
+                      <UserOutlined />
+                    </span>
+                    <span className="portal-choice-text">
+                      <span className="portal-choice-label">
+                        {isFa ? 'ورود به حساب مالک' : 'Owner Account'}
+                      </span>
+                      <span className="portal-choice-desc">
+                        {isFa ? 'مدیریت کامل پنل اصلی' : 'Full access to the main panel'}
+                      </span>
+                    </span>
+                    <span className="portal-choice-arrow" aria-hidden="true">
+                      <ChoiceChevron />
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="portal-choice-card reseller"
+                    onClick={() => selectPortalView('reseller')}
+                  >
+                    <span className="portal-choice-icon" aria-hidden="true">
+                      <SafetyOutlined />
+                    </span>
+                    <span className="portal-choice-text">
+                      <span className="portal-choice-label">
+                        {isFa ? 'ورود به پورتال ادمین' : 'Admin Portal'}
+                      </span>
+                      <span className="portal-choice-desc">
+                        {isFa ? 'ورود نماینده با نام کاربری و رمز عبور' : 'Sign in with your reseller account'}
+                      </span>
+                    </span>
+                    <span className="portal-choice-arrow" aria-hidden="true">
+                      <ChoiceChevron />
+                    </span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="login-card">
+                <div className="login-back-row">
+                  <button
+                    type="button"
+                    className="login-back-btn"
+                    onClick={() => selectPortalView('choose')}
+                  >
+                    <BackIcon aria-hidden />
+                    <span>{isFa ? 'بازگشت' : 'Back'}</span>
+                  </button>
+                </div>
+
+                <div className="brand">
+                  <span className="brand-name">Daltoon-UI</span>
+                  <span className={`portal-tag${isResellerPortal ? ' reseller' : ''}`}>
+                    {isResellerPortal ? (
+                      <>
+                        <SafetyOutlined aria-hidden />
+                        <span>{isFa ? 'پورتال ادمین' : 'Admin Portal'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <UserOutlined aria-hidden />
+                        <span>{isFa ? 'حساب مالک' : 'Owner Account'}</span>
+                      </>
+                    )}
+                  </span>
                   <span className="brand-accent" aria-hidden="true" />
                 </div>
                 <h2 className="welcome">

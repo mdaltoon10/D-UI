@@ -98,14 +98,15 @@ func (s *AdminService) AddAdmin(admin *model.ResellerAdmin) error {
 		return errors.New("this web_path is reserved and cannot be used")
 	}
 
+	admin.Username = strings.TrimSpace(admin.Username)
 	// Check against master admin username
 	var masterUser model.User
-	if err := db.Where("LOWER(username) = LOWER(?)", admin.Username).First(&masterUser).Error; err == nil {
+	if err := db.Where("LOWER(TRIM(username)) = LOWER(TRIM(?))", admin.Username).First(&masterUser).Error; err == nil {
 		return errors.New("username is already used by the master admin")
 	}
 
 	var count int64
-	db.Model(&model.ResellerAdmin{}).Where("LOWER(username) = LOWER(?) OR web_path = ? OR remark = ?", admin.Username, admin.WebPath, admin.Remark).Count(&count)
+	db.Model(&model.ResellerAdmin{}).Where("LOWER(TRIM(username)) = LOWER(TRIM(?)) OR LOWER(web_path) = LOWER(?) OR (remark != '' AND remark = ?)", admin.Username, admin.WebPath, admin.Remark).Count(&count)
 	if count > 0 {
 		return errors.New("admin with this username, web_path or remark already exists")
 	}
@@ -143,13 +144,14 @@ func (s *AdminService) UpdateAdmin(admin *model.ResellerAdmin) error {
 		return errors.New("this web_path is reserved and cannot be used")
 	}
 
+	admin.Username = strings.TrimSpace(admin.Username)
 	var masterUser model.User
-	if err := db.Where("LOWER(username) = LOWER(?)", admin.Username).First(&masterUser).Error; err == nil {
+	if err := db.Where("LOWER(TRIM(username)) = LOWER(TRIM(?))", admin.Username).First(&masterUser).Error; err == nil {
 		return errors.New("username is already used by the master admin")
 	}
 
 	var count int64
-	db.Model(&model.ResellerAdmin{}).Where("(LOWER(username) = LOWER(?) OR LOWER(web_path) = LOWER(?) OR (remark != '' AND remark = ?)) AND id != ?", admin.Username, admin.WebPath, admin.Remark, existing.Id).Count(&count)
+	db.Model(&model.ResellerAdmin{}).Where("(LOWER(TRIM(username)) = LOWER(TRIM(?)) OR LOWER(web_path) = LOWER(?) OR (remark != '' AND remark = ?)) AND id != ?", admin.Username, admin.WebPath, admin.Remark, existing.Id).Count(&count)
 	if count > 0 {
 		return errors.New("admin with this username, web_path or remark already exists")
 	}

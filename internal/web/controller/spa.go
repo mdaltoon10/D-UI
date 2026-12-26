@@ -8,9 +8,9 @@ import (
 	"github.com/mdaltoon10/D-UI/v3/internal/database"
 	"github.com/mdaltoon10/D-UI/v3/internal/database/model"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/entity"
+	"github.com/mdaltoon10/D-UI/v3/internal/web/middleware"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/service"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/service/panel"
-	"github.com/mdaltoon10/D-UI/v3/internal/web/middleware"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/session"
 
 	"github.com/gin-gonic/gin"
@@ -81,7 +81,7 @@ func (a *XUIController) HandleNoRoutePanelSPA(c *gin.Context) bool {
 	if basePath == "" {
 		basePath = "/"
 	}
-	if c.GetHeader("X-Reseller-Redirected") == "true" {
+	if _, isRerouted := middleware.ResellerRerouteBasePath(c.Request.Context()); isRerouted {
 		if !isStaticAssetPath(reqPath) && !strings.Contains(reqPath, "/api/") && !strings.Contains(reqPath, "/ws") {
 			if !session.IsLogin(c) {
 				serveDistPage(c, http.StatusUnauthorized, "login.html")
@@ -206,7 +206,7 @@ func isPanelSPAFallbackRequest(c *gin.Context) bool {
 
 	reqPath := c.Request.URL.Path
 	matchedPanel := reqPath == panelPath || strings.HasPrefix(reqPath, panelPath+"/")
-	if !matchedPanel && c.GetHeader("X-Reseller-Redirected") == "true" {
+	if _, isRerouted := middleware.ResellerRerouteBasePath(c.Request.Context()); !matchedPanel && isRerouted {
 		mainBP, _ := (&service.SettingService{}).GetBasePath()
 		if mainBP == "" {
 			mainBP = "/"

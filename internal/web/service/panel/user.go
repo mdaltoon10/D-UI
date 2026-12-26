@@ -3,6 +3,7 @@ package panel
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -132,7 +133,22 @@ var ErrUserEpochConflict = errors.New("user session epoch changed; please sign i
 
 // UpdateUserWithEpoch commits credentials and their 2FA reset only at the
 // authenticated epoch, returning the epoch created by this write.
+func ensureNotResellerUsername(db *gorm.DB, username string) error {
+	if db == nil || !db.Migrator().HasTable(&model.ResellerAdmin{}) {
+		return nil
+	}
+	var count int64
+	if err := db.Model(&model.ResellerAdmin{}).Where("LOWER(TRIM(username)) = LOWER(TRIM(?))", username).Count(&count).Error; err != nil {
+		return err
+	}
+	if count > 0 {
+		return errors.New("username is already used by a reseller admin")
+	}
+	return nil
+}
+
 func (s *UserService) UpdateUserWithEpoch(id int, expectedEpoch int64, username, password string) (int64, error) {
+	username = strings.TrimSpace(username)
 	if len(username) > MaxUsernameLength {
 		return 0, fmt.Errorf("username can not be longer than %d bytes", MaxUsernameLength)
 	}
@@ -140,6 +156,9 @@ func (s *UserService) UpdateUserWithEpoch(id int, expectedEpoch int64, username,
 		return 0, errors.New("username and password must not be empty")
 	}
 	db := database.GetDB()
+	if err := ensureNotResellerUsername(db, username); err != nil {
+		return 0, err
+	}
 	hashedPassword, err := crypto.HashPasswordAsBcrypt(password)
 	if err != nil {
 		return 0, err
@@ -171,6 +190,7 @@ func (s *UserService) UpdateUserWithEpoch(id int, expectedEpoch int64, username,
 }
 
 func (s *UserService) UpdateFirstUser(username string, password string) error {
+	username = strings.TrimSpace(username)
 	if username == "" {
 		return errors.New("username can not be empty")
 	} else if len(username) > MaxUsernameLength {
@@ -178,13 +198,15 @@ func (s *UserService) UpdateFirstUser(username string, password string) error {
 	} else if password == "" {
 		return errors.New("password can not be empty")
 	}
+	db := database.GetDB()
+	if err := ensureNotResellerUsername(db, username); err != nil {
+		return err
+	}
 	hashedPassword, er := crypto.HashPasswordAsBcrypt(password)
 
 	if er != nil {
 		return er
 	}
-
-	db := database.GetDB()
 	user := &model.User{}
 	err := db.Model(model.User{}).First(user).Error
 	if database.IsNotFound(err) {

@@ -50,7 +50,6 @@ func NewIndexController(g *gin.RouterGroup) *IndexController {
 func (a *IndexController) initRouter(g *gin.RouterGroup) {
 	g.GET("/", a.index)
 	g.GET("/portal", a.portalLoginRoot)
-	g.GET("/portal/:webPath", a.portalLogin)
 	g.GET("/csrf-token", a.csrfToken)
 	g.GET("/sponsors", a.sponsors)
 	g.GET("/sponsors/logo/:name", a.sponsorLogo)
@@ -105,11 +104,6 @@ func (a *IndexController) portalLoginRoot(c *gin.Context) {
 	serveDistPage(c, http.StatusOK, "login.html")
 }
 
-func (a *IndexController) portalLogin(c *gin.Context) {
-	c.Header("Cache-Control", "no-store")
-	c.Redirect(http.StatusTemporaryRedirect, strings.TrimSuffix(a.portalBasePath(), "/"))
-}
-
 // index handles the root route, redirecting logged-in users to the panel or showing the login page.
 func (a *IndexController) index(c *gin.Context) {
 	if c.GetBool("is_reseller") {
@@ -140,6 +134,7 @@ func (a *IndexController) login(c *gin.Context) {
 		pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.login.toasts.invalidFormData"))
 		return
 	}
+	form.Username = strings.TrimSpace(form.Username)
 	if form.Username == "" {
 		pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.login.toasts.emptyUsername"))
 		return
@@ -172,72 +167,68 @@ func (a *IndexController) login(c *gin.Context) {
 		return
 	}
 
-	isResellerContext := c.GetBool("is_reseller") ||
-		c.GetHeader("X-Reseller-Base-Path") != ""
+	_, isResellerReroute := middleware.ResellerRerouteBasePath(c.Request.Context())
+	isResellerContext := c.GetBool("is_reseller") || isResellerReroute
 	if form.IsResellerPortal != nil {
 		isResellerContext = *form.IsResellerPortal
 	}
 
-	user, checkErr := a.userService.CheckUser(form.Username, form.Password, form.TwoFactorCode)
+	db := database.GetDB()
 	if isResellerContext {
-		if user != nil && checkErr == nil {
-			pureJsonMsg(c, http.StatusOK, false, "امکان ورود به پنل اصلی از طریق پورتال نمایندگان وجود ندارد")
-			return
-		}
 		var admin model.ResellerAdmin
-		db := database.GetDB()
-		if err := db.Where("LOWER(username) = LOWER(?)", form.Username).First(&admin).Error; err != nil || (!crypto.CheckPasswordHash(admin.Password, form.Password) && admin.Password != form.Password) {
-			reason := "invalid credentials"
-			if blockedUntil, blocked := defaultLoginLimiter.registerFailure(remoteIP, form.Username); blocked {
-				logger.Warningf("failed reseller login: username=%q, IP=%q, reason=%q, blocked_until=%s", form.Username, remoteIP, reason, blockedUntil.Format(time.RFC3339))
-			} else {
-				logger.Warningf("failed reseller login: username=%q, IP=%q, reason=%q", form.Username, remoteIP, reason)
+		resellerErr := db.Where("LOWER(TRIM(username)) = LOWER(TRIM(?))", form.Username).First(&admin).Error
+		if resellerErr == nil && crypto.CheckPasswordHash(admin.Password, form.Password) {
+			if !admin.Enable {
+				pureJsonMsg(c, http.StatusOK, false, "حساب نماینده غیرفعال است")
+				return
 			}
-			a.tgbot.UserLoginNotify(tgbot.LoginAttempt{
-				Username: safeUser,
-				IP:       remoteIP,
-				Time:     timeStr,
-				Status:   tgbot.LoginFail,
-				Reason:   reason,
-			})
-			pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.login.toasts.wrongUsernameOrPassword"))
+			if admin.ExpiryTime > 0 && time.Now().UnixMilli() > admin.ExpiryTime {
+				pureJsonMsg(c, http.StatusOK, false, "اعتبار حساب نماینده به پایان رسیده است")
+				return
+			}
+			defaultLoginLimiter.registerSuccess(remoteIP, form.Username)
+			logger.Infof("Reseller %s logged in successfully, Ip Address: %s", safeUser, remoteIP)
+			resellerBasePath := a.portalBasePath()
+			c.Set("base_path", resellerBasePath)
+			c.Set("is_reseller", true)
+			c.Set("reseller_web_path", "portal")
+			if err := session.SetLoginReseller(c, admin.Id, admin.Username); err != nil {
+				logger.Warning("Unable to save reseller session:", err)
+				pureJsonMsg(c, http.StatusOK, false, "Failed to create session")
+				return
+			}
+			jsonMsgObj(c, I18nWeb(c, "pages.login.toasts.successLogin"), gin.H{"isReseller": true, "username": admin.Username, "remark": admin.Remark, "webPath": "portal"}, nil)
 			return
 		}
-		if !admin.Enable {
-			pureJsonMsg(c, http.StatusOK, false, "حساب نماینده غیرفعال است")
-			return
+		if resellerErr != nil {
+			var masterUser model.User
+			if err := db.Where("LOWER(TRIM(username)) = LOWER(TRIM(?))", form.Username).First(&masterUser).Error; err == nil && crypto.CheckPasswordHash(masterUser.Password, form.Password) {
+				pureJsonMsg(c, http.StatusOK, false, "امکان ورود به پنل اصلی از طریق پورتال نمایندگان وجود ندارد")
+				return
+			}
 		}
-		if admin.ExpiryTime > 0 && time.Now().UnixMilli() > admin.ExpiryTime {
-			pureJsonMsg(c, http.StatusOK, false, "اعتبار حساب نماینده به پایان رسیده است")
-			return
+		reason := "invalid credentials"
+		if blockedUntil, blocked := defaultLoginLimiter.registerFailure(remoteIP, form.Username); blocked {
+			logger.Warningf("failed reseller login: username=%q, IP=%q, reason=%q, blocked_until=%s", form.Username, remoteIP, reason, blockedUntil.Format(time.RFC3339))
+		} else {
+			logger.Warningf("failed reseller login: username=%q, IP=%q, reason=%q", form.Username, remoteIP, reason)
 		}
-		targetWebPath := strings.TrimSpace(c.GetString("reseller_web_path"))
-		if form.PortalWebPath != "" {
-			targetWebPath = strings.TrimSpace(form.PortalWebPath)
-		}
-		if targetWebPath != "" && !strings.EqualFold(targetWebPath, "portal") && !strings.EqualFold(targetWebPath, admin.WebPath) {
-			pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.login.toasts.wrongUsernameOrPassword"))
-			return
-		}
-		defaultLoginLimiter.registerSuccess(remoteIP, form.Username)
-		logger.Infof("Reseller %s logged in successfully, Ip Address: %s", safeUser, remoteIP)
-		resellerBasePath := a.portalBasePath()
-		c.Set("base_path", resellerBasePath)
-		c.Set("is_reseller", true)
-		c.Set("reseller_web_path", "portal")
-		if err := session.SetLoginReseller(c, admin.Id, admin.Username); err != nil {
-			logger.Warning("Unable to save reseller session:", err)
-			pureJsonMsg(c, http.StatusOK, false, "Failed to create session")
-			return
-		}
-		jsonMsgObj(c, I18nWeb(c, "pages.login.toasts.successLogin"), gin.H{"isReseller": true, "username": admin.Username, "remark": admin.Remark, "webPath": "portal"}, nil)
+		a.tgbot.UserLoginNotify(tgbot.LoginAttempt{
+			Username: safeUser,
+			IP:       remoteIP,
+			Time:     timeStr,
+			Status:   tgbot.LoginFail,
+			Reason:   reason,
+		})
+		pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.login.toasts.wrongUsernameOrPassword"))
 		return
 	}
 
+	user, checkErr := a.userService.CheckUser(form.Username, form.Password, form.TwoFactorCode)
 	if user == nil {
 		var admin model.ResellerAdmin
-		if err := database.GetDB().Where("LOWER(username) = LOWER(?)", form.Username).First(&admin).Error; err == nil {
-			if crypto.CheckPasswordHash(admin.Password, form.Password) || admin.Password == form.Password {
+		if err := db.Where("LOWER(TRIM(username)) = LOWER(TRIM(?))", form.Username).First(&admin).Error; err == nil {
+			if crypto.CheckPasswordHash(admin.Password, form.Password) {
 				pureJsonMsg(c, http.StatusOK, false, "ورود نمایندگان فقط از طریق گزینه «ورود به پورتال ادمین» امکان‌پذیر است")
 				return
 			}
@@ -289,8 +280,9 @@ func (a *IndexController) logout(c *gin.Context) {
 	if mainBasePath == "" {
 		mainBasePath = "/"
 	}
+	_, isResellerReroute := middleware.ResellerRerouteBasePath(c.Request.Context())
 	isReseller := c.GetBool("is_reseller") ||
-		c.GetHeader("X-Reseller-Base-Path") != "" ||
+		isResellerReroute ||
 		(c.GetString("base_path") != "" && c.GetString("base_path") != mainBasePath) ||
 		session.IsResellerLogin(c)
 	if isReseller {

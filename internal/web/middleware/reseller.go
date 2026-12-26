@@ -1,12 +1,35 @@
 package middleware
 
 import (
+	"context"
+	"net/http"
 	"strings"
 
+	"github.com/gin-gonic/gin"
 	"github.com/mdaltoon10/D-UI/v3/internal/database"
 	"github.com/mdaltoon10/D-UI/v3/internal/database/model"
-	"github.com/gin-gonic/gin"
 )
+
+type resellerRerouteCtxKey struct{}
+
+// WithResellerReroute attaches an internal, unforgeable reseller reroute marker
+// to the request context before engine.ServeHTTP re-dispatches a /portal/* URL.
+func WithResellerReroute(ctx context.Context, basePath string) context.Context {
+	return context.WithValue(ctx, resellerRerouteCtxKey{}, basePath)
+}
+
+// ResellerRerouteBasePath returns the internally assigned reseller base path
+// and true only when the current request was re-dispatched by engine.NoRoute.
+func ResellerRerouteBasePath(ctx context.Context) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	v, ok := ctx.Value(resellerRerouteCtxKey{}).(string)
+	if !ok || v == "" {
+		return "", false
+	}
+	return v, true
+}
 
 func portalBasePath(mainBasePath string) string {
 	trimmedMain := strings.Trim(mainBasePath, "/")
@@ -18,6 +41,12 @@ func portalBasePath(mainBasePath string) string {
 
 func ResellerPathMiddleware(mainBasePath string) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// Never trust client-supplied internal routing headers.
+		if _, isInternal := ResellerRerouteBasePath(c.Request.Context()); !isInternal {
+			c.Request.Header.Del("X-Reseller-Redirected")
+			c.Request.Header.Del("X-Reseller-Base-Path")
+		}
+
 		reqPath := c.Request.URL.Path
 		if reqPath == "/" || reqPath == "" {
 			return
@@ -63,9 +92,12 @@ func ResellerPathMiddleware(mainBasePath string) gin.HandlerFunc {
 			if !admin.Enable {
 				return
 			}
-			c.Set("base_path", portalBasePath(mainBasePath))
-			c.Set("is_reseller", true)
-			c.Set("reseller_web_path", "portal")
+			// Redirect legacy custom reseller web paths to the unified /portal login.
+			target := strings.TrimSuffix(portalBasePath(mainBasePath), "/")
+			c.Header("Cache-Control", "no-store")
+			c.Redirect(http.StatusTemporaryRedirect, target)
+			c.Abort()
+			return
 		}
 	}
 }

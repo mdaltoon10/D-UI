@@ -44,6 +44,7 @@ jobs:
           CGO_ENABLED: 1
         run: |
           go test ./internal/util/wirecodec/... -v
+          go test ./internal/web -run TestPortalLoginAndNoRedirectLoop -v
           ./d-ui -v
           mkdir -p /tmp/dui-smoke-db
           DUI_DB_FOLDER=/tmp/dui-smoke-db XUI_DB_FOLDER=/tmp/dui-smoke-db ./d-ui migrate

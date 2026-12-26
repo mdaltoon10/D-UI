@@ -247,7 +247,8 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	engine.Use(func(c *gin.Context) {
 		// Skip per-request gzip for internal reseller re-routes and any /assets/ URL
 		// so gin-contrib/gzip never wraps GzipStatic and strips Content-Encoding/Vary.
-		if c.GetHeader("X-Reseller-Redirected") == "true" || strings.Contains(c.Request.URL.Path, "/assets/") {
+		_, isResellerReroute := middleware.ResellerRerouteBasePath(c.Request.Context())
+		if isResellerReroute || strings.Contains(c.Request.URL.Path, "/assets/") {
 			c.Next()
 			return
 		}
@@ -279,7 +280,7 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	})
 	engine.Use(middleware.ResellerPathMiddleware(basePath))
 	engine.Use(func(c *gin.Context) {
-		if res := c.GetHeader("X-Reseller-Base-Path"); res != "" {
+		if res, ok := middleware.ResellerRerouteBasePath(c.Request.Context()); ok {
 			c.Set("base_path", res)
 			c.Set("is_reseller", true)
 			trimmed := strings.Trim(res, "/")
@@ -353,7 +354,8 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	// non-SPA miss still returns a hard 404.
 	engine.NoRoute(func(c *gin.Context) {
 		basePathAttr := c.GetString("base_path")
-		if c.GetBool("is_reseller") && c.GetHeader("X-Reseller-Redirected") != "true" {
+		_, alreadyRerouted := middleware.ResellerRerouteBasePath(c.Request.Context())
+		if c.GetBool("is_reseller") && !alreadyRerouted {
 			prefix := strings.Trim(basePathAttr, "/")
 			reqPath := c.Request.URL.Path
 			fullPrefix := "/" + prefix
@@ -385,14 +387,13 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 				}
 				c.Request.URL.Path = newPath
 			}
-			c.Request.Header.Set("X-Reseller-Redirected", "true")
-			c.Request.Header.Set("X-Reseller-Base-Path", basePathAttr)
+			c.Request = c.Request.WithContext(middleware.WithResellerReroute(c.Request.Context(), basePathAttr))
 			engine.ServeHTTP(c.Writer, c.Request)
 			c.Abort()
 			return
 		}
-		if c.GetString("base_path") == "" && c.GetHeader("X-Reseller-Base-Path") != "" {
-			c.Set("base_path", c.GetHeader("X-Reseller-Base-Path"))
+		if res, ok := middleware.ResellerRerouteBasePath(c.Request.Context()); ok && c.GetString("base_path") == "" {
+			c.Set("base_path", res)
 		}
 		if s.panel.HandleNoRoutePanelSPA(c) {
 			return

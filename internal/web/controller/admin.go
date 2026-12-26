@@ -172,6 +172,10 @@ func (a *AdminController) add(c *gin.Context) {
 		jsonMsg(c, "Username cannot be empty", errors.New("empty username"))
 		return
 	}
+	if strings.TrimSpace(form.Password) == "" {
+		jsonMsg(c, "Password cannot be empty", errors.New("empty password"))
+		return
+	}
 	reserved := map[string]bool{"panel": true, "assets": true, "api": true, "login": true, "logout": true, "portal": true, "csrf-token": true, "getTwoFactorEnable": true, "sub": true, "json": true, "ws": true, "docs": true, "favicon.ico": true, "robots.txt": true, ".well-known": true, "xui": true, "inbounds": true, "clients": true, "groups": true, "nodes": true, "hosts": true, "settings": true, "xray": true, "outbound": true, "routing": true, "api-docs": true, "admin-access": true, "clients-admin": true, "authentication": true}
 	if webPath == "" {
 		webPath = "r-" + uuid.NewString()[:8]
@@ -745,12 +749,12 @@ func (a *AdminController) selfUpdate(c *gin.Context) {
 			}
 			// Check unique constraint against master admin and other resellers
 			var masterUser model.User
-			if err := db.Where("LOWER(username) = LOWER(?)", newU).First(&masterUser).Error; err == nil {
+			if err := db.Where("LOWER(TRIM(username)) = LOWER(TRIM(?))", newU).First(&masterUser).Error; err == nil {
 				c.JSON(http.StatusOK, gin.H{"success": false, "msg": "Username is already used by the master admin"})
 				return
 			}
 			var exists int64
-			db.Model(&model.ResellerAdmin{}).Where("LOWER(username) = LOWER(?) AND id <> ?", newU, admin.Id).Count(&exists)
+			db.Model(&model.ResellerAdmin{}).Where("LOWER(TRIM(username)) = LOWER(TRIM(?)) AND id <> ?", newU, admin.Id).Count(&exists)
 			if exists > 0 {
 				c.JSON(http.StatusOK, gin.H{"success": false, "msg": "Username already in use"})
 				return
@@ -821,11 +825,17 @@ func (a *AdminController) selfUpdate(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{"success": false, "msg": "Username cannot be empty"})
 			return
 		}
-		// Check unique constraint in User table
+		// Check unique constraint across users and reseller admins
 		var exists int64
-		db.Model(&model.User{}).Where("username = ? AND id <> ?", newU, masterUser.Id).Count(&exists)
+		db.Model(&model.User{}).Where("LOWER(TRIM(username)) = LOWER(TRIM(?)) AND id <> ?", newU, masterUser.Id).Count(&exists)
 		if exists > 0 {
 			c.JSON(http.StatusOK, gin.H{"success": false, "msg": "Username already in use"})
+			return
+		}
+		var resellerExists int64
+		db.Model(&model.ResellerAdmin{}).Where("LOWER(TRIM(username)) = LOWER(TRIM(?))", newU).Count(&resellerExists)
+		if resellerExists > 0 {
+			c.JSON(http.StatusOK, gin.H{"success": false, "msg": "Username is already used by a reseller admin"})
 			return
 		}
 		masterUser.Username = newU
