@@ -1847,7 +1847,7 @@
       "subShowIdentityOnAllLinks": "在每個連結上顯示身分",
       "subShowIdentityOnAllLinksDesc": "啟用後，{{EMAIL}} 與 {{USERNAME}} 會保留在每條訂閱正文備註中。用量相關變數仍僅出現在第一條連結。",
       "subShowTrafficMultiplier": "在設定中顯示流量倍率",
-      "subShowTrafficMultiplierDesc": "啟用後，會在非 1x 入站的設定名稱後加上流量倍率標記（如 (4)）。關閉則隱藏。",
+      "subShowTrafficMultiplierDesc": "啟用後，會在非 1x 入站的設定名稱後加上流量倍率標記（如 (4x)）。關閉則隱藏。",
       "validation": {
         "pathLeadingSlash": "路徑必須以 / 開頭"
       },

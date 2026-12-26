@@ -1,5 +1,5 @@
 import type { HostEndpoint } from '@/lib/hosts/host-link';
-import { formatConfigMultiplierBadge, formatInboundLabel } from '@/lib/inbounds/label';
+import { formatInboundLabel, formatMultiplierBadge } from '@/lib/inbounds/label';
 import { formatUrlHost, preferPublicHost, resolveShareHost } from '@/lib/xray/inbound-link';
 import { effectiveMtu } from '@/lib/xray/amneziawg-obfuscation';
 import { joinConfLines, peerAllowedIPsLine } from '@/lib/xray/conf-lines';
@@ -60,7 +60,7 @@ export function buildAmneziaWGClientConfig(
   const baseRemark = [inboundName, hostEndpoint?.remark, client.email, client.comment]
     .filter(Boolean)
     .join(' - ');
-  const badge = showTrafficMultiplier ? formatConfigMultiplierBadge(inbound?.trafficMultiplier) : '';
+  const badge = showTrafficMultiplier ? formatMultiplierBadge(inbound?.trafficMultiplier) : '';
   const remark = badge ? (baseRemark ? `${baseRemark} ${badge}` : badge) : baseRemark;
 
   const privateKey = client.privateKey || client.password || '';

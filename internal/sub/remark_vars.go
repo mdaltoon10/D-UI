@@ -43,7 +43,7 @@ func trafficMultiplierBadge(inbound *model.Inbound) string {
 	if math.IsNaN(mult) || math.IsInf(mult, 0) || mult <= 0 || mult == 1 {
 		return ""
 	}
-	return "(" + strconv.FormatFloat(mult, 'f', -1, 64) + ")"
+	return "(" + strconv.FormatFloat(mult, 'f', -1, 64) + "x)"
 }
 
 func appendInboundMultiplier(remark string, inbound *model.Inbound) string {
@@ -79,7 +79,7 @@ func appendMultiplierToRemarkOutput(out string, inbound *model.Inbound) string {
 	return trimmed + " " + badge
 }
 
-// formatInboundRemarkWithMultiplier appends "(<mult>)" (e.g. "(5)") next to
+// formatInboundRemarkWithMultiplier appends "(<mult>x)" (e.g. "(5x)") next to
 // the inbound remark whenever TrafficMultiplier != 1, leaving 1x/unset inbounds
 // unchanged.
 func formatInboundRemarkWithMultiplier(inbound *model.Inbound) string {
@@ -113,7 +113,7 @@ func (s *SubService) formatInboundRemarkWithMultiplier(inbound *model.Inbound) s
 
 // configName is the base display name for a link: the inbound's own remark.
 // Any non-1x multiplier badge is appended at the end of the rendered name
-// segment so it appears after the client name (e.g. "Inbound-Client (4)").
+// segment so it appears after the client name (e.g. "Inbound-Client (4x)").
 func (ctx remarkContext) configName() string {
 	return inboundRemark(ctx.inbound)
 }

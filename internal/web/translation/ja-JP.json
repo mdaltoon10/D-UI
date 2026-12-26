@@ -1847,7 +1847,7 @@
       "subShowIdentityOnAllLinks": "すべてのリンクに識別情報を表示",
       "subShowIdentityOnAllLinksDesc": "有効にすると、{{EMAIL}} と {{USERNAME}} がサブスクリプション本文のすべてのリンク備考に残ります。使用量トークンは引き続き最初のリンクのみです。",
       "subShowTrafficMultiplier": "設定に通信量倍率を表示",
-      "subShowTrafficMultiplierDesc": "有効にすると、1x 以外のインバウンドの通信量倍率バッジ（例: (4)）を設定名に追加します。無効にすると非表示になります。",
+      "subShowTrafficMultiplierDesc": "有効にすると、1x 以外のインバウンドの通信量倍率バッジ（例: (4x)）を設定名に追加します。無効にすると非表示になります。",
       "validation": {
         "pathLeadingSlash": "パスは / で始まる必要があります"
       },

@@ -1847,7 +1847,7 @@
       "subShowIdentityOnAllLinks": "Hiện danh tính trên mọi liên kết",
       "subShowIdentityOnAllLinksDesc": "Khi bật, {{EMAIL}} và {{USERNAME}} vẫn có trong ghi chú mọi liên kết phần thân đăng ký. Token dung lượng vẫn chỉ ở liên kết đầu tiên.",
       "subShowTrafficMultiplier": "Hiển thị hệ số lưu lượng trong cấu hình",
-      "subShowTrafficMultiplierDesc": "Khi bật, thêm nhãn hệ số lưu lượng (vd. (4)) vào tên cấu hình đối với inbound khác 1x. Tắt để ẩn khỏi cấu hình.",
+      "subShowTrafficMultiplierDesc": "Khi bật, thêm nhãn hệ số lưu lượng (vd. (4x)) vào tên cấu hình đối với inbound khác 1x. Tắt để ẩn khỏi cấu hình.",
       "validation": {
         "pathLeadingSlash": "Đường dẫn phải bắt đầu bằng /"
       },

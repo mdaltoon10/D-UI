@@ -1,6 +1,6 @@
 import { tunnelConfigEndpoints, tunnelEndpointLabel } from './tunnelEndpoints';
 import type { HostEndpoint } from '@/lib/hosts/host-link';
-import { formatConfigMultiplierBadge, formatInboundLabel } from '@/lib/inbounds/label';
+import { formatInboundLabel, formatMultiplierBadge } from '@/lib/inbounds/label';
 import { joinConfLines, peerAllowedIPsLine } from '@/lib/xray/conf-lines';
 import { formatUrlHost, preferPublicHost, resolveShareHost } from '@/lib/xray/inbound-link';
 import type { ClientRecord, InboundOption } from '@/hooks/useClients';
@@ -43,7 +43,7 @@ export function buildWireguardClientConfig(
   const baseRemark = [inboundName, hostEndpoint?.remark, client.email, client.comment]
     .filter(Boolean)
     .join(' - ');
-  const badge = showTrafficMultiplier ? formatConfigMultiplierBadge(inbound?.trafficMultiplier) : '';
+  const badge = showTrafficMultiplier ? formatMultiplierBadge(inbound?.trafficMultiplier) : '';
   const remark = badge ? (baseRemark ? `${baseRemark} ${badge}` : badge) : baseRemark;
   const lines = [
     '[Interface]',

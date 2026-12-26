@@ -1,5 +1,5 @@
 import type { HostEndpoint } from '@/lib/hosts/host-link';
-import { formatConfigMultiplierBadge, formatInboundLabel } from '@/lib/inbounds/label';
+import { formatInboundLabel, formatMultiplierBadge } from '@/lib/inbounds/label';
 import { preferPublicHost, resolveShareHost } from '@/lib/xray/inbound-link';
 import { normalizeTuicCongestionController } from '@/lib/tuic';
 import type { ClientRecord, InboundOption } from '@/hooks/useClients';
@@ -31,7 +31,7 @@ export function buildTuicClientConfig(
     resolveShareHost(inbound ?? {}, inbound?.nodeAddress ?? '', preferPublicHost(host, publicHost));
   const inboundName = inbound ? formatInboundLabel(inbound.tag, inbound.remark) : '';
   const baseRemark = [inboundName, hostEndpoint?.remark, client.email].filter(Boolean).join(' - ');
-  const badge = showTrafficMultiplier ? formatConfigMultiplierBadge(inbound?.trafficMultiplier) : '';
+  const badge = showTrafficMultiplier ? formatMultiplierBadge(inbound?.trafficMultiplier) : '';
   const remark = (badge ? (baseRemark ? `${baseRemark} ${badge}` : badge) : baseRemark) || 'tuic-client';
 
   // A Host's SNI/ALPN/insecure override the inbound's, as the backend buildTuicProxy does.
