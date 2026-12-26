@@ -105,7 +105,7 @@ func newCookieClient(t *testing.T, maxRedirects int) *http.Client {
 	}
 }
 
-func fetchCSRFToken(t *testing.T, client *http.Client, url string) string {
+func fetchPortalCSRFToken(t *testing.T, client *http.Client, url string) string {
 	t.Helper()
 	resp, err := client.Get(url)
 	if err != nil {
@@ -236,8 +236,8 @@ func TestPortalLoginAndNoRedirectLoop(t *testing.T) {
 			}
 
 			// 4. Reseller CSRF endpoint returns JSON instead of redirecting.
-			portalCSRF := fetchCSRFToken(t, client, srv.URL+trimmed+"/portal/csrf-token")
-			rootCSRF := fetchCSRFToken(t, client, srv.URL+trimmed+"/csrf-token")
+			portalCSRF := fetchPortalCSRFToken(t, client, srv.URL+trimmed+"/portal/csrf-token")
+			rootCSRF := fetchPortalCSRFToken(t, client, srv.URL+trimmed+"/csrf-token")
 
 			// 5. Wrong portal enforcement: owner cannot log in via reseller portal, reseller cannot log in via owner form.
 			_, ownerOnPortal := postJSON(t, client, srv.URL+trimmed+"/login", rootCSRF, map[string]any{
