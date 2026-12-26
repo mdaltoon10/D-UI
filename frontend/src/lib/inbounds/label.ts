@@ -8,6 +8,16 @@ export function formatMultiplierBadge(trafficMultiplier?: number): string {
   return mult === 1 ? '' : `(${mult}x)`;
 }
 
+export function formatConfigMultiplierBadge(trafficMultiplier?: number): string {
+  const mult =
+    typeof trafficMultiplier === 'number' &&
+    Number.isFinite(trafficMultiplier) &&
+    trafficMultiplier > 0
+      ? trafficMultiplier
+      : 1;
+  return mult === 1 ? '' : `(${mult})`;
+}
+
 /**
  * Display label for an inbound: the remark when one is set, otherwise the
  * inbound tag. Appends `(<mult>x)` when trafficMultiplier is set and !== 1.
@@ -55,7 +65,7 @@ export function formatTunnelConfigMeta(
   const emailPrefix = email || 'client';
   const fileName = `${emailPrefix}${totalCount > 1 ? safeSuffix : ''}.conf`;
   const baseQrRemark = totalCount > 1 && baseName ? [baseName, email].filter(Boolean).join(' - ') : email || '';
-  const badge = showMultiplier ? formatMultiplierBadge(inbound.trafficMultiplier) : '';
+  const badge = showMultiplier ? formatConfigMultiplierBadge(inbound.trafficMultiplier) : '';
   const qrRemark = badge ? (baseQrRemark ? `${baseQrRemark} ${badge}` : badge) : baseQrRemark;
 
   return { label, fileName, qrRemark };

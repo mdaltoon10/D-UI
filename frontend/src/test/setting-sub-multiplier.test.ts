@@ -18,9 +18,9 @@ describe('subShowTrafficMultiplier', () => {
   });
 
   it('toggles multiplier badge in config remarks', () => {
-    expect(formatInboundRemarkWithMultiplier('Germany-user', 4, true)).toBe('Germany-user (4x)');
+    expect(formatInboundRemarkWithMultiplier('Germany-user', 4, true)).toBe('Germany-user (4)');
     expect(formatInboundRemarkWithMultiplier('Germany-user', 4, false)).toBe('Germany-user');
-    expect(formatTunnelConfigMeta({ id: 1, remark: 'WG', trafficMultiplier: 4 }, 'alice', 2, '', true).qrRemark).toBe('WG - alice (4x)');
+    expect(formatTunnelConfigMeta({ id: 1, remark: 'WG', trafficMultiplier: 4 }, 'alice', 2, '', true).qrRemark).toBe('WG - alice (4)');
     expect(formatTunnelConfigMeta({ id: 1, remark: 'WG', trafficMultiplier: 4 }, 'alice', 2, '', false).qrRemark).toBe('WG - alice');
   });
 });

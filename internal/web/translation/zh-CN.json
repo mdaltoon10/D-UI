@@ -1847,7 +1847,7 @@
       "subShowIdentityOnAllLinks": "在每个链接上显示身份",
       "subShowIdentityOnAllLinksDesc": "启用后，{{EMAIL}} 和 {{USERNAME}} 会保留在每条订阅正文备注中。用量相关变量仍仅出现在第一条链接。",
       "subShowTrafficMultiplier": "在配置中显示流量倍率",
-      "subShowTrafficMultiplierDesc": "启用后，会在非 1x 入站的配置名称后附加流量倍率标记（如 (4x)）。关闭则隐藏。",
+      "subShowTrafficMultiplierDesc": "启用后，会在非 1x 入站的配置名称后附加流量倍率标记（如 (4)）。关闭则隐藏。",
       "validation": {
         "pathLeadingSlash": "路径必须以 / 开头"
       },

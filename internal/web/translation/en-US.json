@@ -1632,7 +1632,7 @@
       "subShowIdentityOnAllLinks": "Show identity on every link",
       "subShowIdentityOnAllLinksDesc": "When enabled, {{EMAIL}} and {{USERNAME}} stay on every subscription-body remark. Usage tokens still appear on the first link only.",
       "subShowTrafficMultiplier": "Show traffic multiplier in config",
-      "subShowTrafficMultiplierDesc": "When enabled, appends the inbound traffic multiplier badge (e.g. (4x)) to config remarks for non-1x inbounds. Disable to hide it from configs.",
+      "subShowTrafficMultiplierDesc": "When enabled, appends the inbound traffic multiplier badge (e.g. (4)) to config remarks for non-1x inbounds. Disable to hide it from configs.",
       "datepicker": "Calendar Type",
       "datepickerPlaceholder": "Select date",
       "datepickerDescription": "Scheduled tasks will run based on this calendar.",

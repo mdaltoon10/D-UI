@@ -593,7 +593,7 @@ export function formatInboundRemarkWithMultiplier(
       ? trafficMultiplier
       : 1;
   if (mult === 1) return remark;
-  const suffix = `(${mult}x)`;
+  const suffix = `(${mult})`;
   return remark ? `${remark} ${suffix}` : suffix;
 }
 
