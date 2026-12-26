@@ -293,6 +293,7 @@ export interface GenAmneziaWGFanoutInput {
   peerOffset?: number;
   hostOverride?: string;
   fallbackHostname: string;
+  showTrafficMultiplier?: boolean;
 }
 
 function amneziaWGFanout(
@@ -550,6 +551,7 @@ export interface GenWireguardFanoutInput {
   peerOffset?: number;
   hostOverride?: string;
   fallbackHostname: string;
+  showTrafficMultiplier?: boolean;
 }
 
 // WireGuard is multi-client: each client is one accepted peer. The canonical
@@ -578,7 +580,12 @@ function tunnelEndpoints(
   return [{ address: addr, port: inbound.port, remark: '' }];
 }
 
-export function formatInboundRemarkWithMultiplier(remark: string, trafficMultiplier?: number): string {
+export function formatInboundRemarkWithMultiplier(
+  remark: string,
+  trafficMultiplier?: number,
+  showMultiplier = true,
+): string {
+  if (!showMultiplier) return remark;
   const mult =
     typeof trafficMultiplier === 'number' &&
     Number.isFinite(trafficMultiplier) &&
@@ -617,7 +624,11 @@ function wireguardFanout(
         settings,
         address: e.address,
         port: e.port,
-        remark: formatInboundRemarkWithMultiplier(tunnelPeerRemark(remark, e.remark, peerOffset + i, p), inbound.trafficMultiplier),
+        remark: formatInboundRemarkWithMultiplier(
+          tunnelPeerRemark(remark, e.remark, peerOffset + i, p),
+          inbound.trafficMultiplier,
+          input.showTrafficMultiplier !== false,
+        ),
         peerIndex: i,
         finalmask: inbound.streamSettings?.finalmask,
         serverPublicKey,

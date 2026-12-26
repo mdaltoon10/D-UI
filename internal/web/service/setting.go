@@ -93,6 +93,7 @@ var defaultValueMap = map[string]string{
 	"trafficDiff":                 "0",
 	"remarkTemplate":              DefaultRemarkTemplate,
 	"subShowIdentityOnAllLinks":   "false",
+	"subShowTrafficMultiplier":    "true",
 	"subInfoNodeEnable":           "false",
 	"subHwidRejectWithConfig":     "false",
 	"subHwidManualImportOnPage":   "false",
@@ -929,6 +930,10 @@ func (s *SettingService) GetRemarkTemplate() (string, error) {
 
 func (s *SettingService) GetSubShowIdentityOnAllLinks() (bool, error) {
 	return s.getBool("subShowIdentityOnAllLinks")
+}
+
+func (s *SettingService) GetSubShowTrafficMultiplier() (bool, error) {
+	return s.getBool("subShowTrafficMultiplier")
 }
 
 func (s *SettingService) GetSubInfoNodeEnable() (bool, error) {
@@ -2339,7 +2344,8 @@ func (s *SettingService) GetDefaultSettings(host string) (any, error) {
 		"accessLogEnable":  func() (any, error) { return s.GetAccessLogEnable() },
 		"webDomain":        func() (any, error) { return s.GetWebDomain() },
 		"subDomain":        func() (any, error) { return s.GetSubDomain() },
-		"devChannelEnable": func() (any, error) { return s.GetDevChannelEnable() },
+		"subShowTrafficMultiplier": func() (any, error) { return s.GetSubShowTrafficMultiplier() },
+		"devChannelEnable":         func() (any, error) { return s.GetDevChannelEnable() },
 		"isDevBuild":       func() (any, error) { return config.IsDevBuild(), nil },
 	}
 

@@ -18,6 +18,7 @@ export function infoLinkInput(
   nodeAddress = '',
   publicHost = '',
   peerOffset = 0,
+  showTrafficMultiplier = true,
 ): GenWireguardFanoutInput | undefined {
   const baseInbound = inboundFromDb(dbInbound);
   if (hostLinksClosed(baseInbound, dbInbound.id, hosts)) return undefined;
@@ -28,6 +29,7 @@ export function infoLinkInput(
     hostOverride: nodeAddress,
     fallbackHostname,
     peerOffset,
+    showTrafficMultiplier,
   };
 }
 

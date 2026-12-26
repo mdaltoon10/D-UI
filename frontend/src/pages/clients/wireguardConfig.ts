@@ -32,6 +32,7 @@ export function buildWireguardClientConfig(
   publicHost = '',
   addressOverride = '',
   hostEndpoint?: HostEndpoint,
+  showTrafficMultiplier = true,
 ): string {
   const endpointHost =
     hostEndpoint?.dest ||
@@ -42,7 +43,7 @@ export function buildWireguardClientConfig(
   const baseRemark = [inboundName, hostEndpoint?.remark, client.email, client.comment]
     .filter(Boolean)
     .join(' - ');
-  const badge = formatMultiplierBadge(inbound?.trafficMultiplier);
+  const badge = showTrafficMultiplier ? formatMultiplierBadge(inbound?.trafficMultiplier) : '';
   const remark = badge ? (baseRemark ? `${baseRemark} ${badge}` : badge) : baseRemark;
   const lines = [
     '[Interface]',
@@ -70,6 +71,7 @@ export function buildWireguardDeviceConfigs(
   host: string,
   publicHost: string,
   includeDisabled = false,
+  showTrafficMultiplier = true,
 ) {
   return inbounds.flatMap((inbound) => {
     const entries = devices?.inbounds.find((entry) => entry.inboundId === inbound.id)?.devices;
@@ -112,6 +114,7 @@ export function buildWireguardDeviceConfigs(
           publicHost,
           device.address,
           endpoint,
+          showTrafficMultiplier,
         ),
       })),
     );

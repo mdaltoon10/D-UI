@@ -17,6 +17,7 @@ export const DefaultsPayloadSchema = z
     datepicker: z.enum(['gregorian', 'jalalian']).optional(),
     ipLimitEnable: z.boolean().optional(),
     accessLogEnable: z.boolean().optional(),
+    subShowTrafficMultiplier: z.boolean().optional(),
     webDomain: z.string().optional(),
     subDomain: z.string().optional(),
   })

@@ -30,6 +30,7 @@ export function formatTunnelConfigMeta(
   email?: string,
   totalCount = 1,
   endpoint = '',
+  showMultiplier = true,
 ): {
   label?: string;
   fileName: string;
@@ -54,7 +55,7 @@ export function formatTunnelConfigMeta(
   const emailPrefix = email || 'client';
   const fileName = `${emailPrefix}${totalCount > 1 ? safeSuffix : ''}.conf`;
   const baseQrRemark = totalCount > 1 && baseName ? [baseName, email].filter(Boolean).join(' - ') : email || '';
-  const badge = formatMultiplierBadge(inbound.trafficMultiplier);
+  const badge = showMultiplier ? formatMultiplierBadge(inbound.trafficMultiplier) : '';
   const qrRemark = badge ? (baseQrRemark ? `${baseQrRemark} ${badge}` : badge) : baseQrRemark;
 
   return { label, fileName, qrRemark };

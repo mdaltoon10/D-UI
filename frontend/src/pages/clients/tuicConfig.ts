@@ -24,13 +24,14 @@ export function buildTuicClientConfig(
   host = window.location.hostname,
   publicHost = '',
   hostEndpoint?: HostEndpoint,
+  showTrafficMultiplier = true,
 ): string {
   const endpointHost =
     hostEndpoint?.dest ||
     resolveShareHost(inbound ?? {}, inbound?.nodeAddress ?? '', preferPublicHost(host, publicHost));
   const inboundName = inbound ? formatInboundLabel(inbound.tag, inbound.remark) : '';
   const baseRemark = [inboundName, hostEndpoint?.remark, client.email].filter(Boolean).join(' - ');
-  const badge = formatMultiplierBadge(inbound?.trafficMultiplier);
+  const badge = showTrafficMultiplier ? formatMultiplierBadge(inbound?.trafficMultiplier) : '';
   const remark = (badge ? (baseRemark ? `${baseRemark} ${badge}` : badge) : baseRemark) || 'tuic-client';
 
   // A Host's SNI/ALPN/insecure override the inbound's, as the backend buildTuicProxy does.

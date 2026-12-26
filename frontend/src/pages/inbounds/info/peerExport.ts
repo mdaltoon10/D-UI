@@ -95,6 +95,8 @@ export async function buildInboundPeerArchive(
         options.hosts ?? [],
         options.nodeAddress,
         options.subSettings?.publicHost,
+        0,
+        options.subSettings?.showTrafficMultiplier !== false,
       );
     }
     const output = tunnelInfoOutputs(

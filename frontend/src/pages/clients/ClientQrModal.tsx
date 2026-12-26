@@ -34,6 +34,7 @@ interface SubSettings {
   subJsonURI: string;
   subJsonEnable: boolean;
   publicHost?: string;
+  showTrafficMultiplier?: boolean;
 }
 
 interface ClientQrModalProps {
@@ -207,6 +208,7 @@ const DEFAULT_SUB: SubSettings = {
   subJsonURI: '',
   subJsonEnable: false,
   publicHost: '',
+  showTrafficMultiplier: true,
 };
 
 export default function ClientQrModal(props: ClientQrModalProps) {
@@ -337,8 +339,17 @@ function ClientQrModalContent({
       window.location.hostname,
       subSettings.publicHost ?? '',
       true,
+      subSettings.showTrafficMultiplier !== false,
     );
-  }, [client, wgInbounds, wireguardDevices.data, tunnelAllowedIPs, subSettings.publicHost, hosts]);
+  }, [
+    client,
+    wgInbounds,
+    wireguardDevices.data,
+    tunnelAllowedIPs,
+    subSettings.publicHost,
+    subSettings.showTrafficMultiplier,
+    hosts,
+  ]);
 
   const awgInbounds = useMemo(
     () => findAmneziaWGInbounds(client, inboundsById),
@@ -354,11 +365,26 @@ function ClientQrModalContent({
         return tunnelConfigEndpoints(ib, hosts, host, publicHost).map((ep) => ({
           inbound: ib,
           endpoint: tunnelEndpointLabel(ep),
-          text: buildAmneziaWGClientConfig(client, ib, host, publicHost, address, ep),
+          text: buildAmneziaWGClientConfig(
+            client,
+            ib,
+            host,
+            publicHost,
+            address,
+            ep,
+            subSettings.showTrafficMultiplier !== false,
+          ),
         }));
       })
       .filter((c) => !!c.text);
-  }, [client, awgInbounds, tunnelAllowedIPs, subSettings.publicHost, hosts]);
+  }, [
+    client,
+    awgInbounds,
+    tunnelAllowedIPs,
+    subSettings.publicHost,
+    subSettings.showTrafficMultiplier,
+    hosts,
+  ]);
 
   const tuicInbound = useMemo(() => findTuicInbound(client, inboundsById), [client, inboundsById]);
   const tuicConfigs = useMemo(() => {
@@ -367,9 +393,16 @@ function ClientQrModalContent({
     const publicHost = subSettings.publicHost ?? '';
     return tunnelConfigEndpoints(tuicInbound, hosts, host, publicHost, 'clash').map((ep) => ({
       endpoint: tunnelEndpointLabel(ep),
-      text: buildTuicClientConfig(client, tuicInbound, host, publicHost, ep),
+      text: buildTuicClientConfig(
+        client,
+        tuicInbound,
+        host,
+        publicHost,
+        ep,
+        subSettings.showTrafficMultiplier !== false,
+      ),
     }));
-  }, [client, tuicInbound, subSettings.publicHost, hosts]);
+  }, [client, tuicInbound, subSettings.publicHost, subSettings.showTrafficMultiplier, hosts]);
 
   const hasAnything =
     !!subLink ||
@@ -467,7 +500,13 @@ function ClientQrModalContent({
       });
     });
     wgConfigs.forEach(({ inbound, deviceId, endpoint, text }) => {
-      const meta = formatTunnelConfigMeta(inbound, client?.email, wgConfigs.length, endpoint);
+      const meta = formatTunnelConfigMeta(
+        inbound,
+        client?.email,
+        wgConfigs.length,
+        endpoint,
+        subSettings.showTrafficMultiplier !== false,
+      );
       const label = (
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <Tag color="cyan" style={{ margin: 0 }}>
@@ -493,7 +532,13 @@ function ClientQrModalContent({
       });
     });
     awgConfigs.forEach(({ inbound, endpoint, text }) => {
-      const meta = formatTunnelConfigMeta(inbound, client?.email, awgConfigs.length, endpoint);
+      const meta = formatTunnelConfigMeta(
+        inbound,
+        client?.email,
+        awgConfigs.length,
+        endpoint,
+        subSettings.showTrafficMultiplier !== false,
+      );
       const label = (
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <Tag color="purple" style={{ margin: 0 }}>

@@ -29,6 +29,7 @@ export interface SubSettings {
   // link host when the panel is reached on a loopback address. Empty if neither
   // is set.
   publicHost: string;
+  showTrafficMultiplier: boolean;
 }
 
 type DBInboundInstance = InstanceType<typeof DBInbound>;
@@ -251,6 +252,7 @@ export function useInbounds(summaryMode = false) {
       subJsonURI: defaults.subJsonURI || '',
       subJsonEnable: !!defaults.subJsonEnable,
       publicHost: defaults.subDomain || defaults.webDomain || '',
+      showTrafficMultiplier: defaults.subShowTrafficMultiplier !== false,
     }),
     [
       defaults.subEnable,
@@ -260,6 +262,7 @@ export function useInbounds(summaryMode = false) {
       defaults.subJsonEnable,
       defaults.subDomain,
       defaults.webDomain,
+      defaults.subShowTrafficMultiplier,
     ],
   );
 

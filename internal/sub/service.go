@@ -60,6 +60,7 @@ type SubService struct {
 	// PrepareForRequest resets this per-request state.
 	usageShown                 map[string]bool
 	showIdentityOnAllLinks     bool
+	hideTrafficMultiplier      bool
 	subInfoNodeEnable          bool
 	subCalendarExpireInclusive bool
 	calendarExpireLocation     *time.Location
@@ -373,6 +374,7 @@ func (s *SubService) loadRemarkSettings(settings service.SubscriptionRenderSetti
 	if settings.ShowIdentityOnAllLinks {
 		s.showIdentityOnAllLinks = true
 	}
+	s.hideTrafficMultiplier = !settings.ShowTrafficMultiplier
 	if settings.InfoNodeEnabled {
 		s.subInfoNodeEnable = true
 	}
@@ -2815,7 +2817,7 @@ func (s *SubService) genRemark(inbound *model.Inbound, email string, extra strin
 	if s.remarkTemplate != "" {
 		return s.genTemplatedRemark(inbound, s.lookupClient(inbound, email), extra, transport)
 	}
-	return appendInboundMultiplier(fallbackRemark(inboundRemark(inbound), extra, email), inbound)
+	return s.appendInboundMultiplier(fallbackRemark(inboundRemark(inbound), extra, email), inbound)
 }
 
 func fallbackRemark(parts ...string) string {

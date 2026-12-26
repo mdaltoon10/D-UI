@@ -364,6 +364,7 @@ export default function InboundsPage({ summaryMode = false }: { summaryMode?: bo
         remark: dbInbound.remark,
         hostOverride,
         fallbackHostname,
+        showTrafficMultiplier: subSettings.showTrafficMultiplier !== false,
       };
       const content = isAmneziaWG ? genAmneziaWGConfigs(genInput) : genWireguardConfigs(genInput);
       const tabs: TextModalTab[] = [
@@ -376,7 +377,7 @@ export default function InboundsPage({ summaryMode = false }: { summaryMode?: bo
       ];
       openText({ title, content, fileName, tabs });
     },
-    [hostOverrideFor, hosts, subSettings.publicHost, openText, t],
+    [hostOverrideFor, hosts, subSettings.publicHost, subSettings.showTrafficMultiplier, openText, t],
   );
 
   const exportInboundClipboard = useCallback(

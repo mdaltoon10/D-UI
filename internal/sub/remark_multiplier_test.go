@@ -73,4 +73,17 @@ func TestRemarkTemplatesAndFallbacksWithMultiplier(t *testing.T) {
 	if got := sRaw.genRemark(ib1, client.Email, "", ""); got != "Germany-alice@example.com" {
 		t.Errorf("genRemark fallback 1x = %q, want %q", got, "Germany-alice@example.com")
 	}
+
+	// When hideTrafficMultiplier is true, multiplier badges must be omitted everywhere.
+	sHiddenTempl := &SubService{remarkTemplate: "{{INBOUND}}-{{EMAIL}}|📊{{TRAFFIC_LEFT}}", subscriptionBody: true, hideTrafficMultiplier: true}
+	if got := sHiddenTempl.genTemplatedRemark(ib4, client, "", "tcp"); got != "Gcore🇬🇧-alice@example.com|📊50.00GB" {
+		t.Errorf("hidden templated 4x = %q, want %q", got, "Gcore🇬🇧-alice@example.com|📊50.00GB")
+	}
+	sHiddenRaw := &SubService{hideTrafficMultiplier: true}
+	if got := sHiddenRaw.genRemark(ib4, "Daltoon", "", ""); got != "Gcore🇬🇧-Daltoon" {
+		t.Errorf("hidden genRemark 4x = %q, want %q", got, "Gcore🇬🇧-Daltoon")
+	}
+	if got := sHiddenRaw.genHostRemark(ib5, client, "CDN", ""); got != "Germany-CDN-alice@example.com" {
+		t.Errorf("hidden genHostRemark 5x = %q, want %q", got, "Germany-CDN-alice@example.com")
+	}
 }

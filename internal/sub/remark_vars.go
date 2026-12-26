@@ -86,6 +86,31 @@ func formatInboundRemarkWithMultiplier(inbound *model.Inbound) string {
 	return appendInboundMultiplier(inboundRemark(inbound), inbound)
 }
 
+func (s *SubService) trafficMultiplierBadge(inbound *model.Inbound) string {
+	if s != nil && s.hideTrafficMultiplier {
+		return ""
+	}
+	return trafficMultiplierBadge(inbound)
+}
+
+func (s *SubService) appendInboundMultiplier(remark string, inbound *model.Inbound) string {
+	if s != nil && s.hideTrafficMultiplier {
+		return remark
+	}
+	return appendInboundMultiplier(remark, inbound)
+}
+
+func (s *SubService) appendMultiplierToRemarkOutput(out string, inbound *model.Inbound) string {
+	if s != nil && s.hideTrafficMultiplier {
+		return out
+	}
+	return appendMultiplierToRemarkOutput(out, inbound)
+}
+
+func (s *SubService) formatInboundRemarkWithMultiplier(inbound *model.Inbound) string {
+	return s.appendInboundMultiplier(inboundRemark(inbound), inbound)
+}
+
 // configName is the base display name for a link: the inbound's own remark.
 // Any non-1x multiplier badge is appended at the end of the rendered name
 // segment so it appears after the client name (e.g. "Inbound-Client (4x)").
@@ -731,9 +756,9 @@ func (s *SubService) genTemplatedRemark(inbound *model.Inbound, client model.Cli
 		tmpl = filterRemarkTemplate(translateUISingleBrackets(s.remarkTemplate), displayRemoveTokens)
 	}
 	if out := expandRemarkVars(tmpl, ctx); strings.TrimSpace(out) != "" {
-		return appendMultiplierToRemarkOutput(out, inbound)
+		return s.appendMultiplierToRemarkOutput(out, inbound)
 	}
-	return formatInboundRemarkWithMultiplier(inbound)
+	return s.formatInboundRemarkWithMultiplier(inbound)
 }
 
 // genHostRemark builds one host endpoint's remark for a specific client. With a
@@ -744,5 +769,5 @@ func (s *SubService) genHostRemark(inbound *model.Inbound, client model.Client, 
 	if s.remarkTemplate != "" {
 		return s.genTemplatedRemark(inbound, client, hostRemark, transport)
 	}
-	return appendInboundMultiplier(fallbackRemark(inboundRemark(inbound), hostRemark, client.Email), inbound)
+	return s.appendInboundMultiplier(fallbackRemark(inboundRemark(inbound), hostRemark, client.Email), inbound)
 }

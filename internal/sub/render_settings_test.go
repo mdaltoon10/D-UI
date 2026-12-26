@@ -35,7 +35,7 @@ func isRenderSettingQuery(db *gorm.DB) bool {
 	}
 	for _, arg := range db.Statement.Vars {
 		switch arg {
-		case "subHostSortMode", "datepicker", "subShowIdentityOnAllLinks", "subInfoNodeEnable",
+		case "subHostSortMode", "datepicker", "subShowIdentityOnAllLinks", "subShowTrafficMultiplier", "subInfoNodeEnable",
 			"subExpiredTemplate", "subTrafficDepletedTemplate", "subCalendarExpireInclusive", "timeLocation":
 			return true
 		}

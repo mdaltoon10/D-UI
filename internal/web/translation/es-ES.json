@@ -1846,6 +1846,8 @@
       "remarkTemplateDesc": "Cuando se define, esto reemplaza el modelo de notas para cada enlace de suscripción — escribe tu propio formato con los tokens de variable (usa el botón para insertarlos). Déjalo vacío para usar el modelo anterior.",
       "subShowIdentityOnAllLinks": "Mostrar identidad en cada enlace",
       "subShowIdentityOnAllLinksDesc": "Si está activado, {{EMAIL}} y {{USERNAME}} permanecen en la nota de cada enlace del cuerpo de la suscripción. Los tokens de uso siguen solo en el primer enlace.",
+      "subShowTrafficMultiplier": "Mostrar multiplicador de tráfico en la configuración",
+      "subShowTrafficMultiplierDesc": "Si está activado, añade la insignia del multiplicador (p. ej. (4x)) al nombre de la configuración cuando no es 1x. Desactívalo para ocultarla.",
       "validation": {
         "pathLeadingSlash": "La ruta debe comenzar con /"
       },

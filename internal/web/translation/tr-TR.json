@@ -1846,6 +1846,8 @@
       "remarkTemplateDesc": "Ayarlandığında, her abonelik bağlantısının açıklama modelinin yerini alır — değişken belirteçleriyle kendi formatınızı yazın (eklemek için düğmeyi kullanın). Yukarıdaki modeli kullanmak için boş bırakın.",
       "subShowIdentityOnAllLinks": "Kimliği her bağlantıda göster",
       "subShowIdentityOnAllLinksDesc": "Etkinleştirildiğinde {{EMAIL}} ve {{USERNAME}} abonelik gövdesindeki her bağlantı notunda kalır. Kullanım jetonları yine yalnızca ilk bağlantıda görünür.",
+      "subShowTrafficMultiplier": "Yapılandırmada trafik çarpanını göster",
+      "subShowTrafficMultiplierDesc": "Etkinleştirildiğinde, 1x dışındaki gelen bağlantılar için trafik çarpanı rozetini (ör. (4x)) yapılandırma adına ekler. Gizlemek için kapatın.",
       "validation": {
         "pathLeadingSlash": "Yol / ile başlamalıdır"
       },

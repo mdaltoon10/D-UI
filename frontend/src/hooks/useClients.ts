@@ -54,6 +54,7 @@ interface SubSettings {
   subClashURI: string;
   subClashEnable: boolean;
   publicHost: string;
+  showTrafficMultiplier: boolean;
 }
 
 export interface ClientQueryParams {
@@ -261,6 +262,7 @@ export function useClients(options: UseClientsOptions = {}) {
       subClashURI: (defaults.subClashURI as string) || '',
       subClashEnable: !!defaults.subClashEnable,
       publicHost,
+      showTrafficMultiplier: defaults.subShowTrafficMultiplier !== false,
     }),
     [
       defaults.subEnable,
@@ -270,6 +272,7 @@ export function useClients(options: UseClientsOptions = {}) {
       defaults.subJsonEnable,
       defaults.subClashURI,
       defaults.subClashEnable,
+      defaults.subShowTrafficMultiplier,
       publicHost,
     ],
   );

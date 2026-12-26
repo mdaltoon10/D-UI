@@ -157,7 +157,14 @@ export default function InboundInfoModal({
       : null;
     setClientStats(stats);
 
-    const input = infoLinkInput(dbInbound, hosts, nodeAddress, subSettings?.publicHost, peerOffset);
+    const input = infoLinkInput(
+      dbInbound,
+      hosts,
+      nodeAddress,
+      subSettings?.publicHost,
+      peerOffset,
+      subSettings?.showTrafficMultiplier !== false,
+    );
     const outputs = tunnelInfoOutputs(input);
     setPeerConfigs(outputs.configs);
     setPeerLinks(outputs.links);

@@ -233,6 +233,17 @@ export default function SubscriptionGeneralTab({
                   onChange={(v) => updateSetting({ subShowIdentityOnAllLinks: v })}
                 />
               </SettingListItem>
+              <SettingListItem
+                paddings="small"
+                title={t('pages.settings.subShowTrafficMultiplier')}
+                badge={<DefaultSettingTag settingKey="subShowTrafficMultiplier" value={allSetting.subShowTrafficMultiplier} />}
+                description={t('pages.settings.subShowTrafficMultiplierDesc')}
+              >
+                <Switch
+                  checked={allSetting.subShowTrafficMultiplier}
+                  onChange={(v) => updateSetting({ subShowTrafficMultiplier: v })}
+                />
+              </SettingListItem>
 
               <SettingListItem
                 paddings="small"

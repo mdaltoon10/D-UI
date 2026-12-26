@@ -48,6 +48,7 @@ export function buildAmneziaWGClientConfig(
   publicHost = '',
   addressOverride = '',
   hostEndpoint?: HostEndpoint,
+  showTrafficMultiplier = true,
 ): string {
   const server = inbound?.awgServer;
   const endpointHost =
@@ -59,7 +60,7 @@ export function buildAmneziaWGClientConfig(
   const baseRemark = [inboundName, hostEndpoint?.remark, client.email, client.comment]
     .filter(Boolean)
     .join(' - ');
-  const badge = formatMultiplierBadge(inbound?.trafficMultiplier);
+  const badge = showTrafficMultiplier ? formatMultiplierBadge(inbound?.trafficMultiplier) : '';
   const remark = badge ? (baseRemark ? `${baseRemark} ${badge}` : badge) : baseRemark;
 
   const privateKey = client.privateKey || client.password || '';

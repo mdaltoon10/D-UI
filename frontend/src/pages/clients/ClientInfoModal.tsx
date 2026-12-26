@@ -61,6 +61,7 @@ interface SubSettings {
   subClashURI: string;
   subClashEnable: boolean;
   publicHost?: string;
+  showTrafficMultiplier?: boolean;
 }
 
 interface ClientInfoModalProps {
@@ -89,6 +90,7 @@ const DEFAULT_SUB: SubSettings = {
   subClashURI: '',
   subClashEnable: false,
   publicHost: '',
+  showTrafficMultiplier: true,
 };
 
 const SUBSCRIPTION_DOWNLOAD_NAMES = {
@@ -219,8 +221,17 @@ export default function ClientInfoModal({
       window.location.hostname,
       subSettings.publicHost ?? '',
       true,
+      subSettings.showTrafficMultiplier !== false,
     );
-  }, [client, wgInbounds, wireguardDevices.data, tunnelAllowedIPs, subSettings.publicHost, hosts]);
+  }, [
+    client,
+    wgInbounds,
+    wireguardDevices.data,
+    tunnelAllowedIPs,
+    subSettings.publicHost,
+    subSettings.showTrafficMultiplier,
+    hosts,
+  ]);
 
   const awgInbounds = useMemo(
     () => findAmneziaWGInbounds(client, inboundsById),
@@ -236,11 +247,26 @@ export default function ClientInfoModal({
         return tunnelConfigEndpoints(ib, hosts, host, publicHost).map((ep) => ({
           inbound: ib,
           endpoint: tunnelEndpointLabel(ep),
-          text: buildAmneziaWGClientConfig(client, ib, host, publicHost, address, ep),
+          text: buildAmneziaWGClientConfig(
+            client,
+            ib,
+            host,
+            publicHost,
+            address,
+            ep,
+            subSettings.showTrafficMultiplier !== false,
+          ),
         }));
       })
       .filter((c) => !!c.text);
-  }, [client, awgInbounds, tunnelAllowedIPs, subSettings.publicHost, hosts]);
+  }, [
+    client,
+    awgInbounds,
+    tunnelAllowedIPs,
+    subSettings.publicHost,
+    subSettings.showTrafficMultiplier,
+    hosts,
+  ]);
 
   async function copyValue(text: string) {
     if (!text) return;
@@ -774,6 +800,7 @@ export default function ClientInfoModal({
                 subLink={subLink}
                 clientEmail={client.email}
                 configs={wgConfigs}
+                showTrafficMultiplier={subSettings.showTrafficMultiplier !== false}
               />
             )}
 
@@ -786,6 +813,7 @@ export default function ClientInfoModal({
                     client.email,
                     awgConfigs.length,
                     endpoint,
+                    subSettings.showTrafficMultiplier !== false,
                   );
                   return (
                     <ConfigBlock

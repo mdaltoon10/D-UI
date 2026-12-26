@@ -1846,6 +1846,8 @@
       "remarkTemplateDesc": "Jika diatur, ini menggantikan model catatan untuk setiap tautan langganan — tulis format Anda sendiri dengan token variabel (gunakan tombol untuk menyisipkannya). Biarkan kosong untuk memakai model di atas.",
       "subShowIdentityOnAllLinks": "Tampilkan identitas di setiap tautan",
       "subShowIdentityOnAllLinksDesc": "Jika diaktifkan, {{EMAIL}} dan {{USERNAME}} tetap ada di catatan setiap tautan isi langganan. Token penggunaan tetap hanya di tautan pertama.",
+      "subShowTrafficMultiplier": "Tampilkan pengali lalu lintas di konfigurasi",
+      "subShowTrafficMultiplierDesc": "Jika diaktifkan, menambahkan label pengali lalu lintas (mis. (4x)) ke catatan konfigurasi untuk inbound non-1x. Nonaktifkan untuk menyembunyikannya.",
       "validation": {
         "pathLeadingSlash": "Path harus diawali dengan /"
       },
