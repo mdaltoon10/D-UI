@@ -87,7 +87,7 @@ func (a *XUIController) HandleNoRoutePanelSPA(c *gin.Context) bool {
 				serveDistPage(c, http.StatusUnauthorized, "login.html")
 			} else {
 				if !session.HasResellerSession(c) && session.GetMasterUser(c) != nil {
-					if wp := c.GetString("reseller_web_path"); wp != "" {
+					if wp := c.GetString("reseller_web_path"); wp != "" && wp != "portal" {
 						if db := database.GetDB(); db != nil {
 							var admin model.ResellerAdmin
 							if err := db.Where("LOWER(web_path) = LOWER(?)", wp).First(&admin).Error; err == nil {
@@ -129,13 +129,10 @@ func (a *XUIController) HandleNoRoutePanelSPA(c *gin.Context) bool {
 				if mainBasePath == "" {
 					mainBasePath = "/"
 				}
-				correctBasePath := "/"
-				if trimmedMain := strings.Trim(mainBasePath, "/"); trimmedMain != "" {
-					correctBasePath += trimmedMain + "/"
-				}
-				correctBasePath += admin.WebPath + "/"
+				correctBasePath := normalizeWebBasePath(mainBasePath) + "portal/"
 				c.Set("base_path", correctBasePath)
 				c.Set("is_reseller", true)
+				c.Set("reseller_web_path", "portal")
 			}
 		}
 	} else if basePath != "/" && session.GetMasterUser(c) != nil {
@@ -143,9 +140,11 @@ func (a *XUIController) HandleNoRoutePanelSPA(c *gin.Context) bool {
 			var admin model.ResellerAdmin
 			parts := strings.Split(strings.Trim(basePath, "/"), "/")
 			webPath := parts[len(parts)-1]
-			if err := db.Where("LOWER(web_path) = LOWER(?)", webPath).First(&admin).Error; err == nil {
-				c.Set("IMPERSONATE_RESELLER_ID", admin.Id)
-				c.Set("IMPERSONATE_RESELLER_USERNAME", admin.Username)
+			if webPath != "portal" {
+				if err := db.Where("LOWER(web_path) = LOWER(?)", webPath).First(&admin).Error; err == nil {
+					c.Set("IMPERSONATE_RESELLER_ID", admin.Id)
+					c.Set("IMPERSONATE_RESELLER_USERNAME", admin.Username)
+				}
 			}
 		}
 	}
@@ -188,12 +187,7 @@ func (a *XUIController) isResellerSubPath(c *gin.Context) (string, bool) {
 	if err != nil || admin == nil {
 		return "", false
 	}
-	resellerBasePath := "/"
-	if trimmedMain != "" {
-		resellerBasePath += trimmedMain + "/"
-	}
-	resellerBasePath += admin.WebPath + "/"
-	return resellerBasePath, true
+	return normalizeWebBasePath(mainBasePath) + "portal/", true
 }
 
 func isPanelSPAFallbackRequest(c *gin.Context) bool {

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/google/uuid"
 	"github.com/mdaltoon10/D-UI/v3/internal/database"
 	"github.com/mdaltoon10/D-UI/v3/internal/database/model"
 	"github.com/mdaltoon10/D-UI/v3/internal/util/crypto"
@@ -172,13 +174,10 @@ func (a *AdminController) add(c *gin.Context) {
 		return
 	}
 	reserved := map[string]bool{"panel": true, "assets": true, "api": true, "login": true, "logout": true, "portal": true, "csrf-token": true, "getTwoFactorEnable": true, "sub": true, "json": true, "ws": true, "docs": true, "favicon.ico": true, "robots.txt": true, ".well-known": true, "xui": true, "inbounds": true, "clients": true, "groups": true, "nodes": true, "hosts": true, "settings": true, "xray": true, "outbound": true, "routing": true, "api-docs": true, "admin-access": true, "clients-admin": true, "authentication": true}
-	if reserved[strings.ToLower(webPath)] {
-		jsonMsg(c, "Web path is a reserved keyword", errors.New("reserved web path"))
-		return
-	}
-
 	if webPath == "" {
-		jsonMsg(c, "Web path cannot be empty", errors.New("empty web path"))
+		webPath = "r-" + uuid.NewString()[:8]
+	} else if reserved[strings.ToLower(webPath)] {
+		jsonMsg(c, "Web path is a reserved keyword", errors.New("reserved web path"))
 		return
 	}
 	
@@ -233,13 +232,8 @@ func (a *AdminController) update(c *gin.Context) {
 		return
 	}
 	reserved := map[string]bool{"panel": true, "assets": true, "api": true, "login": true, "logout": true, "portal": true, "csrf-token": true, "getTwoFactorEnable": true, "sub": true, "json": true, "ws": true, "docs": true, "favicon.ico": true, "robots.txt": true, ".well-known": true, "xui": true, "inbounds": true, "clients": true, "groups": true, "nodes": true, "hosts": true, "settings": true, "xray": true, "outbound": true, "routing": true, "api-docs": true, "admin-access": true, "clients-admin": true, "authentication": true}
-	if reserved[strings.ToLower(webPath)] {
+	if webPath != "" && reserved[strings.ToLower(webPath)] {
 		jsonMsg(c, "Web path is a reserved keyword", errors.New("reserved web path"))
-		return
-	}
-
-	if webPath == "" {
-		jsonMsg(c, "Web path cannot be empty", errors.New("empty web path"))
 		return
 	}
 	

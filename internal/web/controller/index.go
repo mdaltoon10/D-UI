@@ -49,6 +49,7 @@ func NewIndexController(g *gin.RouterGroup) *IndexController {
 // initRouter sets up the routes for index, login, logout, and two-factor authentication.
 func (a *IndexController) initRouter(g *gin.RouterGroup) {
 	g.GET("/", a.index)
+	g.GET("/portal", a.portalLoginRoot)
 	g.GET("/portal/:webPath", a.portalLogin)
 	g.GET("/csrf-token", a.csrfToken)
 	g.GET("/sponsors", a.sponsors)
@@ -82,65 +83,50 @@ func (a *IndexController) sponsorLogo(c *gin.Context) {
 	c.Data(http.StatusOK, contentType, data)
 }
 
-func (a *IndexController) portalLogin(c *gin.Context) {
-	webPath := c.Param("webPath")
-	if webPath != "" {
-		if db := database.GetDB(); db != nil {
-			var admin model.ResellerAdmin
-			if err := db.Where("LOWER(web_path) = LOWER(?)", webPath).First(&admin).Error; err != nil {
-				c.String(http.StatusNotFound, "404 Not Found")
-				return
-			}
-			c.Set("is_reseller", true)
-			c.Set("reseller_web_path", admin.WebPath)
-		}
+func (a *IndexController) mainBasePath() string {
+	mainBasePath, _ := a.settingService.GetBasePath()
+	return normalizeWebBasePath(mainBasePath)
+}
+
+func (a *IndexController) portalBasePath() string {
+	return a.mainBasePath() + "portal/"
+}
+
+func (a *IndexController) portalLoginRoot(c *gin.Context) {
+	portalBase := a.portalBasePath()
+	c.Set("base_path", portalBase)
+	c.Set("is_reseller", true)
+	c.Set("reseller_web_path", "portal")
+	if session.HasResellerSession(c) {
+		c.Header("Cache-Control", "no-store")
+		c.Redirect(http.StatusTemporaryRedirect, portalBase+"panel/")
+		return
 	}
-	// Only auto-redirect if the browser actually holds a reseller session matching this portal.
-	if resellerId := session.GetResellerSessionID(c); resellerId != "" {
-		if db := database.GetDB(); db != nil {
-			var admin model.ResellerAdmin
-			if err := db.Where("id = ?", resellerId).First(&admin).Error; err == nil {
-				if strings.EqualFold(admin.WebPath, webPath) {
-					mainBasePath, _ := a.settingService.GetBasePath()
-					if mainBasePath == "" {
-						mainBasePath = "/"
-					}
-					if !strings.HasSuffix(mainBasePath, "/") {
-						mainBasePath += "/"
-					}
-					c.Header("Cache-Control", "no-store")
-					c.Redirect(http.StatusTemporaryRedirect, mainBasePath+admin.WebPath+"/panel/")
-					return
-				}
-			}
-		}
-	}
-	// Unauthenticated visitors, different resellers, or a logged-in master admin
-	// see the portal login page so they can authenticate as this reseller.
 	serveDistPage(c, http.StatusOK, "login.html")
+}
+
+func (a *IndexController) portalLogin(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Redirect(http.StatusTemporaryRedirect, strings.TrimSuffix(a.portalBasePath(), "/"))
 }
 
 // index handles the root route, redirecting logged-in users to the panel or showing the login page.
 func (a *IndexController) index(c *gin.Context) {
+	if c.GetBool("is_reseller") {
+		portalBase := a.portalBasePath()
+		c.Set("base_path", portalBase)
+		c.Set("reseller_web_path", "portal")
+		if session.HasResellerSession(c) {
+			c.Header("Cache-Control", "no-store")
+			c.Redirect(http.StatusTemporaryRedirect, portalBase+"panel/")
+			return
+		}
+		serveDistPage(c, http.StatusOK, "login.html")
+		return
+	}
 	if session.IsLogin(c) {
 		c.Header("Cache-Control", "no-store")
-		if resellerId := session.GetResellerSessionID(c); resellerId != "" {
-			if db := database.GetDB(); db != nil {
-				var admin model.ResellerAdmin
-				if err := db.Where("id = ?", resellerId).First(&admin).Error; err == nil {
-					mainBasePath, _ := a.settingService.GetBasePath()
-					if mainBasePath == "" {
-						mainBasePath = "/"
-					}
-					if !strings.HasSuffix(mainBasePath, "/") {
-						mainBasePath += "/"
-					}
-					c.Redirect(http.StatusTemporaryRedirect, mainBasePath+admin.WebPath+"/panel/")
-					return
-				}
-			}
-		}
-		c.Redirect(http.StatusTemporaryRedirect, c.GetString("base_path")+"panel/")
+		c.Redirect(http.StatusTemporaryRedirect, a.mainBasePath()+"panel/")
 		return
 	}
 	serveDistPage(c, http.StatusOK, "login.html")
@@ -187,8 +173,10 @@ func (a *IndexController) login(c *gin.Context) {
 	}
 
 	isResellerContext := c.GetBool("is_reseller") ||
-		c.GetHeader("X-Reseller-Base-Path") != "" ||
-		(form.IsResellerPortal != nil && *form.IsResellerPortal)
+		c.GetHeader("X-Reseller-Base-Path") != ""
+	if form.IsResellerPortal != nil {
+		isResellerContext = *form.IsResellerPortal
+	}
 
 	user, checkErr := a.userService.CheckUser(form.Username, form.Password, form.TwoFactorCode)
 	if isResellerContext {
@@ -223,33 +211,26 @@ func (a *IndexController) login(c *gin.Context) {
 			pureJsonMsg(c, http.StatusOK, false, "اعتبار حساب نماینده به پایان رسیده است")
 			return
 		}
-		targetWebPath := c.GetString("reseller_web_path")
+		targetWebPath := strings.TrimSpace(c.GetString("reseller_web_path"))
 		if form.PortalWebPath != "" {
-			targetWebPath = form.PortalWebPath
+			targetWebPath = strings.TrimSpace(form.PortalWebPath)
 		}
-		if targetWebPath != "" && !strings.EqualFold(targetWebPath, admin.WebPath) {
+		if targetWebPath != "" && !strings.EqualFold(targetWebPath, "portal") && !strings.EqualFold(targetWebPath, admin.WebPath) {
 			pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.login.toasts.wrongUsernameOrPassword"))
 			return
 		}
 		defaultLoginLimiter.registerSuccess(remoteIP, form.Username)
 		logger.Infof("Reseller %s logged in successfully, Ip Address: %s", safeUser, remoteIP)
-		mainBasePath, _ := a.settingService.GetBasePath()
-		if mainBasePath == "" {
-			mainBasePath = "/"
-		}
-		resellerBasePath := "/"
-		trimmedMain := strings.Trim(mainBasePath, "/")
-		if trimmedMain != "" {
-			resellerBasePath += trimmedMain + "/"
-		}
-		resellerBasePath += admin.WebPath + "/"
+		resellerBasePath := a.portalBasePath()
 		c.Set("base_path", resellerBasePath)
+		c.Set("is_reseller", true)
+		c.Set("reseller_web_path", "portal")
 		if err := session.SetLoginReseller(c, admin.Id, admin.Username); err != nil {
 			logger.Warning("Unable to save reseller session:", err)
 			pureJsonMsg(c, http.StatusOK, false, "Failed to create session")
 			return
 		}
-		jsonMsgObj(c, I18nWeb(c, "pages.login.toasts.successLogin"), gin.H{"isReseller": true, "username": admin.Username, "remark": admin.Remark, "webPath": admin.WebPath}, nil)
+		jsonMsgObj(c, I18nWeb(c, "pages.login.toasts.successLogin"), gin.H{"isReseller": true, "username": admin.Username, "remark": admin.Remark, "webPath": "portal"}, nil)
 		return
 	}
 
@@ -257,7 +238,7 @@ func (a *IndexController) login(c *gin.Context) {
 		var admin model.ResellerAdmin
 		if err := database.GetDB().Where("LOWER(username) = LOWER(?)", form.Username).First(&admin).Error; err == nil {
 			if crypto.CheckPasswordHash(admin.Password, form.Password) || admin.Password == form.Password {
-				pureJsonMsg(c, http.StatusOK, false, "ورود نمایندگان فقط از طریق آدرس اختصاصی پورتال نماینده امکان‌پذیر است")
+				pureJsonMsg(c, http.StatusOK, false, "ورود نمایندگان فقط از طریق گزینه «ورود به پورتال ادمین» امکان‌پذیر است")
 				return
 			}
 		}
@@ -287,6 +268,7 @@ func (a *IndexController) login(c *gin.Context) {
 		Status:   tgbot.LoginSuccess,
 	})
 
+	c.Set("base_path", a.mainBasePath())
 	if err := session.SetLoginUser(c, user); err != nil {
 		logger.Warning("Unable to save session:", err)
 		return
@@ -313,6 +295,7 @@ func (a *IndexController) logout(c *gin.Context) {
 		session.IsResellerLogin(c)
 	if isReseller {
 		logger.Infof("Reseller logged out successfully")
+		c.Set("base_path", a.portalBasePath())
 		if err := session.ClearResellerSession(c); err != nil {
 			logger.Warning("Unable to clear reseller session on logout:", err)
 		}

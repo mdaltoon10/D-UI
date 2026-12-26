@@ -17,7 +17,7 @@ export default function AdminPortalRedirect() {
     const basePath = window.X_UI_BASE_PATH || '/';
     // Remove trailing slash if present to avoid //portal
     const cleanBase = basePath.endsWith('/') ? basePath.slice(0, -1) : basePath;
-    window.location.href = `${cleanBase}/portal/${webPath}`;
+    window.location.href = `${cleanBase}/portal`;
   }, [webPath, navigate]);
 
   return (

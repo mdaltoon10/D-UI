@@ -254,20 +254,25 @@ export async function httpRequest(
     if (!sessionExpired) {
       sessionExpired = true;
       const isReseller = !!window.X_UI_IS_RESELLER || !!localStorage.getItem('daltoon_current_admin');
-      const resellerWebPath = window.X_UI_RESELLER_WEB_PATH;
-      if (isReseller && resellerWebPath) {
+      if (isReseller) {
         const rawBase = window.X_UI_BASE_PATH || '/';
         const cleanBase = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
         const cleanBaseLower = cleanBase.toLowerCase();
-        const webPathLower = String(resellerWebPath).toLowerCase();
-        const rootBase = cleanBaseLower.includes(`/${webPathLower}/`)
-          ? `${cleanBase.substring(0, cleanBaseLower.indexOf(`/${webPathLower}/`))}/`
-          : cleanBase;
+        let rootBase = cleanBase;
+        if (cleanBaseLower.endsWith('/portal/')) {
+          rootBase = cleanBase.slice(0, -'portal/'.length) || '/';
+        } else if (window.X_UI_RESELLER_WEB_PATH) {
+          const slug = `/${String(window.X_UI_RESELLER_WEB_PATH).toLowerCase()}/`;
+          const idx = cleanBaseLower.indexOf(slug);
+          if (idx >= 0) {
+            rootBase = `${cleanBase.substring(0, idx)}/`;
+          }
+        }
         localStorage.removeItem('daltoon_current_admin');
         sessionStorage.removeItem('daltoon_is_reseller');
         sessionStorage.removeItem('daltoon_reseller_webpath');
         localStorage.removeItem('daltoon_reseller_webpath');
-        window.location.replace(`${rootBase}portal/${resellerWebPath}`);
+        window.location.replace(`${rootBase}portal`);
       } else {
         // The panel serves the login page at this URL, so the login returns here.
         window.location.reload();

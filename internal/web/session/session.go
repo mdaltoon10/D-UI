@@ -128,6 +128,8 @@ func GetLoginResellerUsername(c *gin.Context) string {
 
 func SetLoginReseller(c *gin.Context, id string, username string) error {
 	s := sessions.Default(c)
+	// Rotate the pre-login CSRF token without disturbing any independent owner session.
+	s.Delete(csrfTokenKey)
 	s.Set(getContextKey(c, loginResellerKey), id)
 	s.Set(getContextKey(c, loginResellerUsernameKey), username)
 	return s.Save()
@@ -276,6 +278,9 @@ func IsLogin(c *gin.Context) bool {
 		return true
 	}
 	if c.GetBool("is_reseller") {
+		if c.GetString("reseller_web_path") == "portal" {
+			return false
+		}
 		return IsResellerLogin(c) || GetMasterUser(c) != nil
 	}
 	return GetLoginUser(c) != nil

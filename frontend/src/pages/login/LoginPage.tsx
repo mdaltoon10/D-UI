@@ -36,7 +36,35 @@ const HEADLINE_INTERVAL_MS = 2000;
 
 type LoginForm = LoginFormValues;
 
-const basePath = window.X_UI_BASE_PATH || '';
+const basePath = window.X_UI_BASE_PATH || '/';
+
+function computeRootBase(rawBase: string): string {
+  const clean = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  const lower = clean.toLowerCase();
+  if (lower.endsWith('/portal/')) {
+    return clean.slice(0, -'portal/'.length) || '/';
+  }
+  const resellerWebPath = window.X_UI_RESELLER_WEB_PATH;
+  if (resellerWebPath) {
+    const slug = `/${resellerWebPath.toLowerCase()}/`;
+    const idx = lower.indexOf(slug);
+    if (idx >= 0) {
+      return `${clean.slice(0, idx)}/` || '/';
+    }
+  }
+  return clean;
+}
+
+const rootBase = computeRootBase(basePath);
+
+function detectInitialResellerMode(): boolean {
+  const path = window.location.pathname.toLowerCase();
+  if (path.endsWith('/portal') || path.endsWith('/portal/') || path.includes('/portal/')) {
+    return true;
+  }
+  if (window.X_UI_IS_RESELLER) return true;
+  return false;
+}
 
 export default function LoginPage() {
   const { t, i18n } = useTranslation();
@@ -45,15 +73,14 @@ export default function LoginPage() {
 
   const isFa = useMemo(() => i18n.language?.startsWith('fa'), [i18n.language]);
 
-  const isResellerPortal = useMemo(() => {
-    const path = window.location.pathname.toLowerCase();
-    if (path.includes('/portal/')) return true;
-    if (window.X_UI_IS_RESELLER) return true;
-    const resellerWebPath = window.X_UI_RESELLER_WEB_PATH;
-    if (resellerWebPath && path.includes(`/${resellerWebPath.toLowerCase()}`)) {
-      return true;
+  const [isResellerPortal, setIsResellerPortal] = useState<boolean>(detectInitialResellerMode);
+
+  const switchPortalMode = useCallback((nextReseller: boolean) => {
+    setIsResellerPortal(nextReseller);
+    const targetPath = nextReseller ? `${rootBase}portal` : rootBase;
+    if (window.location.pathname !== targetPath) {
+      window.history.replaceState(null, '', targetPath);
     }
-    return false;
   }, []);
 
   useEffect(() => {
@@ -108,64 +135,48 @@ export default function LoginPage() {
     };
   }, []);
 
-  const resellerWebPath = useMemo(() => {
-    if (window.X_UI_RESELLER_WEB_PATH) {
-      return window.X_UI_RESELLER_WEB_PATH;
-    }
-    const match = window.location.pathname.match(/\/portal\/([^/]+)/i);
-    if (match && match[1]) {
-      return match[1];
-    }
-    return undefined;
-  }, []);
-
   const onSubmit = useCallback(
     async (values: LoginForm) => {
       setSubmitting(true);
       try {
         const payload = isResellerPortal
           ? {
-              ...values,
+              username: values.username,
+              password: values.password,
               isResellerPortal: true,
-              ...(resellerWebPath ? { portalWebPath: resellerWebPath } : {}),
+              portalWebPath: 'portal',
             }
-          : values;
+          : {
+              ...values,
+              isResellerPortal: false,
+            };
         const msg = await HttpUtil.post('/login', payload);
         if (msg.success) {
           const obj = msg.obj as {
             isReseller?: boolean;
-            webPath?: string;
             username?: string;
             remark?: string;
           } | null;
-          if (obj?.isReseller && obj?.webPath) {
+          if (obj?.isReseller) {
             localStorage.setItem(
               'daltoon_current_admin',
               JSON.stringify({
                 username: obj.username,
                 remark: obj.remark,
-                webPath: obj.webPath,
+                webPath: 'portal',
               }),
             );
-            const cleanBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
-            const webPathLower = obj.webPath.toLowerCase();
-            const cleanBaseLower = cleanBase.toLowerCase();
-            if (cleanBaseLower.endsWith(`/${webPathLower}/`)) {
-              window.location.href = `${cleanBase}panel/`;
-            } else {
-              window.location.href = `${cleanBase}${obj.webPath}/panel/`;
-            }
+            window.location.href = `${rootBase}portal/panel/`;
           } else {
             localStorage.removeItem('daltoon_current_admin');
-            const cleanBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
-            window.location.href = `${cleanBase}panel/`;
+            window.location.href = `${rootBase}panel/`;
           }
         }
       } finally {
         setSubmitting(false);
       }
     },
-    [isResellerPortal, resellerWebPath],
+    [isResellerPortal],
   );
 
   const onLangChange = useCallback((next: string) => {
@@ -264,17 +275,28 @@ export default function LoginPage() {
               <div className="login-card">
                 <div className="brand">
                   <span className="brand-name">Daltoon-UI</span>
-                  {isResellerPortal ? (
-                    <div className="portal-tag reseller">
-                      <SafetyOutlined aria-hidden />
-                      <span>{isFa ? 'پورتال نمایندگان' : 'Reseller Portal'}</span>
-                    </div>
-                  ) : (
-                    <div className="portal-tag">
+                  <div className="portal-switcher" role="tablist" aria-label={isFa ? 'نوع حساب' : 'Account type'}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={!isResellerPortal}
+                      className={`portal-switch-btn owner${!isResellerPortal ? ' is-active' : ''}`}
+                      onClick={() => switchPortalMode(false)}
+                    >
                       <UserOutlined aria-hidden />
-                      <span>{isFa ? 'مالک پنل' : 'Panel Owner'}</span>
-                    </div>
-                  )}
+                      <span>{isFa ? 'ورود به حساب مالک' : 'Owner Account'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={isResellerPortal}
+                      className={`portal-switch-btn reseller${isResellerPortal ? ' is-active' : ''}`}
+                      onClick={() => switchPortalMode(true)}
+                    >
+                      <SafetyOutlined aria-hidden />
+                      <span>{isFa ? 'ورود به پورتال ادمین' : 'Admin Portal'}</span>
+                    </button>
+                  </div>
                   <span className="brand-accent" aria-hidden="true" />
                 </div>
                 <h2 className="welcome">
@@ -314,7 +336,7 @@ export default function LoginPage() {
                       />
                     </FormField>
 
-                    {twoFactorEnable && (
+                    {!isResellerPortal && twoFactorEnable && (
                       <FormField
                         name="twoFactorCode"
                         label={t('twoFactorCode')}

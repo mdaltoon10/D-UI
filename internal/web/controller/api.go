@@ -102,7 +102,7 @@ func (a *APIController) checkAPIAuth(c *gin.Context) {
 		return
 	}
 	if !session.HasResellerSession(c) && c.GetBool("is_reseller") && session.GetMasterUser(c) != nil {
-		if wp := c.GetString("reseller_web_path"); wp != "" {
+		if wp := c.GetString("reseller_web_path"); wp != "" && wp != "portal" {
 			var admin model.ResellerAdmin
 			if err := database.GetDB().Where("LOWER(web_path) = LOWER(?)", wp).First(&admin).Error; err == nil {
 				c.Set("IMPERSONATE_RESELLER_ID", admin.Id)

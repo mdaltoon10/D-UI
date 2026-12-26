@@ -42,15 +42,7 @@ func (a *BaseController) checkResellerContext(c *gin.Context) {
 			if err := db.Where("id = ?", resellerId).First(&admin).Error; err == nil {
 				settingService := service.SettingService{}
 				mainBasePath, _ := settingService.GetBasePath()
-				if mainBasePath == "" {
-					mainBasePath = "/"
-				}
-				correctBasePath := "/"
-				trimmedMain := strings.Trim(mainBasePath, "/")
-				if trimmedMain != "" {
-					correctBasePath += trimmedMain + "/"
-				}
-				correctBasePath += admin.WebPath + "/"
+				correctBasePath := normalizeWebBasePath(mainBasePath) + "portal/"
 				currentBasePath := c.GetString("base_path")
 				if currentBasePath != correctBasePath {
 					if isAjax(c) {
@@ -82,9 +74,11 @@ func (a *BaseController) checkResellerContext(c *gin.Context) {
 				webPath := strings.Trim(currentBasePath, "/")
 				parts := strings.Split(webPath, "/")
 				webPath = parts[len(parts)-1]
-				if err := db.Where("LOWER(web_path) = LOWER(?)", webPath).First(&admin).Error; err == nil {
-					c.Set("IMPERSONATE_RESELLER_ID", admin.Id)
-					c.Set("IMPERSONATE_RESELLER_USERNAME", admin.Username)
+				if webPath != "portal" {
+					if err := db.Where("LOWER(web_path) = LOWER(?)", webPath).First(&admin).Error; err == nil {
+						c.Set("IMPERSONATE_RESELLER_ID", admin.Id)
+						c.Set("IMPERSONATE_RESELLER_USERNAME", admin.Username)
+					}
 				}
 			}
 		}

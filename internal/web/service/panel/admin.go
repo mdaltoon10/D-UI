@@ -91,6 +91,9 @@ func (s *AdminService) AddAdmin(admin *model.ResellerAdmin) error {
 		"panel": true, "assets": true, "api": true, "login": true, "logout": true,
 		"portal": true, "csrf-token": true, "getTwoFactorEnable": true,
 	}
+	if strings.TrimSpace(admin.WebPath) == "" {
+		admin.WebPath = "r-" + uuid.NewString()[:8]
+	}
 	if reserved[strings.ToLower(admin.WebPath)] {
 		return errors.New("this web_path is reserved and cannot be used")
 	}
@@ -122,6 +125,13 @@ func (s *AdminService) UpdateAdmin(admin *model.ResellerAdmin) error {
 	} else {
 		if err := db.Where("LOWER(username) = LOWER(?)", admin.Username).First(&existing).Error; err != nil {
 			return err
+		}
+	}
+	// Preserve existing internal web_path when omitted by the unified portal UI.
+	if strings.TrimSpace(admin.WebPath) == "" {
+		admin.WebPath = existing.WebPath
+		if strings.TrimSpace(admin.WebPath) == "" {
+			admin.WebPath = "r-" + uuid.NewString()[:8]
 		}
 	}
 	// Check unique constraints except for self

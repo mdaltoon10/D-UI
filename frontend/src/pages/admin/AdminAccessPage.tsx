@@ -64,7 +64,7 @@ interface ResellerAdmin {
   password?: string;
   volumeGB: number;
   days: number;
-  webPath: string;
+  webPath?: string;
   inbounds: number[];
   createdAt: number;
   expiryTime: number;
@@ -149,7 +149,6 @@ export default function AdminAccessPage() {
       remark: '',
       volumeGB: 0,
       days: 30,
-      webPath: Math.random().toString(36).substring(2, 10),
       inbounds: inboundOptions.map(ib => ib.id),
       enable: true,
       clientLimit: 0,
@@ -169,18 +168,11 @@ export default function AdminAccessPage() {
       password: admin.password,
       volumeGB: admin.volumeGB,
       days: admin.expiryTime > 0 ? remainingDays : (admin.days || 0),
-      webPath: admin.webPath,
       inbounds: validInbounds,
       enable: admin.enable !== false,
       clientLimit: admin.clientLimit || 0,
     });
     setIsModalOpen(true);
-  };
-
-  const handleRandomizePath = () => {
-    form.setFieldsValue({
-      webPath: Math.random().toString(36).substring(2, 10)
-    });
   };
 
   const handleDeleteAdmin = async (target: ResellerAdmin | string) => {
@@ -290,15 +282,15 @@ export default function AdminAccessPage() {
     return null;
   };
 
-  const buildPortalLink = (webPath: string) => {
+  const buildPortalLink = () => {
     const host = window.location.origin;
     const basePath = window.X_UI_BASE_PATH || '/';
     const cleanBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
-    return `${host}${cleanBase}portal/${webPath}`;
+    return `${host}${cleanBase}portal`;
   };
 
-  const handleCopyLink = async (webPath: string) => {
-    const link = buildPortalLink(webPath);
+  const handleCopyLink = async () => {
+    const link = buildPortalLink();
     const ok = await ClipboardManager.copyText(link);
     if (ok) {
       messageApi.success(dict.toastCopied);
@@ -364,7 +356,6 @@ export default function AdminAccessPage() {
       return (
         (admin.remark || '').toLowerCase().includes(term) ||
         (admin.username || '').toLowerCase().includes(term) ||
-        (admin.webPath || '').toLowerCase().includes(term) ||
         inboundRemarks.includes(term)
       );
     });
@@ -637,7 +628,7 @@ export default function AdminAccessPage() {
                         <CopyOutlined
                           className="row-action-trigger"
                           style={{ fontSize: 16, color: 'var(--ant-color-primary)' }}
-                          onClick={() => handleCopyLink(row.webPath)}
+                          onClick={() => handleCopyLink()}
                         />
                       </Tooltip>
                       <Tooltip title={isFa ? 'ویرایش همکار' : 'Edit reseller'}>
@@ -893,26 +884,6 @@ export default function AdminAccessPage() {
           </Row>
 
           <Form.Item
-            name="webPath"
-            label={dict.labelWebPath}
-            tooltip={dict.labelWebPathHint}
-            rules={[
-              { required: true, message: isFa ? 'مسیر وب اختصاصی را وارد کنید' : 'Please input web path' },
-              { pattern: /^[a-zA-Z0-9-_]+$/, message: isFa ? 'فقط حروف انگلیسی، اعداد و خط تیره مجاز است' : 'Only alphanumeric characters, hyphens or underscores are allowed' }
-            ]}
-          >
-            <Input
-              addonAfter={
-                <Button type="link" size="small" style={{ padding: 0 }} onClick={handleRandomizePath}>
-                  {dict.btnGenerate}
-                </Button>
-              }
-              placeholder="e.g. reseller-portal-1"
-              style={{ borderRadius: 6 }}
-            />
-          </Form.Item>
-
-          <Form.Item
             name="inbounds"
             label={dict.labelInbounds}
             tooltip={dict.labelInboundsHint}
@@ -1021,12 +992,12 @@ export default function AdminAccessPage() {
               <Descriptions.Item label={dict.detailsLink}>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                   <span style={{ fontSize: '11px', fontFamily: 'monospace', opacity: 0.8, overflowWrap: 'anywhere' }}>
-                    {buildPortalLink(infoAdmin.webPath)}
+                    {buildPortalLink()}
                   </span>
                   <Button
                     size="small"
                     icon={<CopyOutlined />}
-                    onClick={() => handleCopyLink(infoAdmin.webPath)}
+                    onClick={() => handleCopyLink()}
                   />
                 </div>
               </Descriptions.Item>

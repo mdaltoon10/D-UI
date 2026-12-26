@@ -5,9 +5,16 @@ import (
 
 	"github.com/mdaltoon10/D-UI/v3/internal/database"
 	"github.com/mdaltoon10/D-UI/v3/internal/database/model"
-
 	"github.com/gin-gonic/gin"
 )
+
+func portalBasePath(mainBasePath string) string {
+	trimmedMain := strings.Trim(mainBasePath, "/")
+	if trimmedMain == "" {
+		return "/portal/"
+	}
+	return "/" + trimmedMain + "/portal/"
+}
 
 func ResellerPathMiddleware(mainBasePath string) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -15,29 +22,28 @@ func ResellerPathMiddleware(mainBasePath string) gin.HandlerFunc {
 		if reqPath == "/" || reqPath == "" {
 			return
 		}
-
 		// Normalize paths for comparison
 		trimmedMain := strings.Trim(mainBasePath, "/")
 		segments := strings.Split(strings.Trim(reqPath, "/"), "/")
 		if len(segments) == 0 {
 			return
 		}
-
 		// If mainBasePath is not root, skip the main base path segment
 		startIndex := 0
 		if trimmedMain != "" && segments[0] == trimmedMain {
 			startIndex = 1
 		}
-
 		if len(segments) <= startIndex {
 			return
 		}
-
 		webPath := segments[startIndex]
-		if webPath == "portal" && len(segments) > startIndex+1 {
-			webPath = segments[startIndex+1]
+		if strings.EqualFold(webPath, "portal") {
+			c.Set("base_path", portalBasePath(mainBasePath))
+			c.Set("is_reseller", true)
+			c.Set("reseller_web_path", "portal")
+			return
 		}
-		
+
 		// Reserved segments that are NOT resellers
 		reserved := map[string]bool{
 			"panel": true, "assets": true, "api": true, "login": true, "logout": true,
@@ -48,28 +54,18 @@ func ResellerPathMiddleware(mainBasePath string) gin.HandlerFunc {
 		if reserved[webPath] {
 			return
 		}
-
 		var admin model.ResellerAdmin
 		db := database.GetDB()
 		if db == nil {
 			return
 		}
-
 		if err := db.Where("LOWER(web_path) = LOWER(?)", webPath).First(&admin).Error; err == nil {
 			if !admin.Enable {
 				return
 			}
-			// Found a reseller! 
-			// We use the exact case from the database for the base_path to ensure consistency
-			resellerBasePath := "/"
-			if trimmedMain != "" {
-				resellerBasePath += trimmedMain + "/"
-			}
-			resellerBasePath += admin.WebPath + "/"
-
-			c.Set("base_path", resellerBasePath)
+			c.Set("base_path", portalBasePath(mainBasePath))
 			c.Set("is_reseller", true)
-			c.Set("reseller_web_path", admin.WebPath)
+			c.Set("reseller_web_path", "portal")
 		}
 	}
 }

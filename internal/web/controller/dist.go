@@ -12,8 +12,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/mdaltoon10/D-UI/v3/internal/config"
-	"github.com/mdaltoon10/D-UI/v3/internal/database"
-	"github.com/mdaltoon10/D-UI/v3/internal/database/model"
 	"github.com/mdaltoon10/D-UI/v3/internal/logger"
 	"github.com/mdaltoon10/D-UI/v3/internal/web/session"
 )
@@ -148,20 +146,8 @@ func serveDistPage(c *gin.Context, status int, name string) {
 		} else if impUser := c.GetString("IMPERSONATE_RESELLER_USERNAME"); impUser != "" {
 			script += `;window.X_UI_RESELLER_USER=` + marshalJSString(impUser)
 		}
-		resellerWebPath := c.GetString("reseller_web_path")
-		if resellerWebPath == "" {
-			if resellerId := session.GetLoginReseller(c); resellerId != "" {
-				if db := database.GetDB(); db != nil {
-					var admin model.ResellerAdmin
-					if err := db.Where("id = ?", resellerId).First(&admin).Error; err == nil {
-						resellerWebPath = admin.WebPath
-					}
-				}
-			}
-		}
-		if resellerWebPath != "" {
-			script += `;window.X_UI_RESELLER_WEB_PATH=` + marshalJSString(resellerWebPath)
-		}
+		resellerWebPath := "portal"
+		script += `;window.X_UI_RESELLER_WEB_PATH=` + marshalJSString(resellerWebPath)
 	}
 	if name != "login.html" {
 		script += `;window.X_UI_CUR_VER=` + marshalJSString(config.GetPanelVersion())

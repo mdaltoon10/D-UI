@@ -526,31 +526,20 @@ export default function AppSidebar({ confirmLeave }: AppSidebarProps = {}) {
     (key: string) => {
       if (key === LOGOUT_KEY) {
         const logout = async () => {
-          let webPath: string | null = window.X_UI_RESELLER_WEB_PATH || null;
-          if (!webPath && isReseller) {
-            try {
-              const raw = localStorage.getItem('daltoon_current_admin');
-              if (raw) {
-                const parsed = JSON.parse(raw) as { webPath?: string };
-                if (parsed?.webPath) webPath = parsed.webPath;
-              }
-            } catch {
-              // ignore parse error
-            }
-          }
-
           let logoutRedirect = window.X_UI_BASE_PATH || '/';
           const cleanBase = logoutRedirect.endsWith('/') ? logoutRedirect : `${logoutRedirect}/`;
-          if (isReseller && webPath) {
-            const cleanBaseLower = cleanBase.toLowerCase();
-            const webPathLower = String(webPath).toLowerCase();
-            const rootBase = cleanBaseLower.includes(`/${webPathLower}/`)
-              ? `${cleanBase.substring(0, cleanBaseLower.indexOf(`/${webPathLower}/`))}/`
-              : cleanBase;
-            logoutRedirect = `${rootBase}portal/${webPath}`;
-          } else {
-            logoutRedirect = cleanBase;
+          const cleanBaseLower = cleanBase.toLowerCase();
+          let rootBase = cleanBase;
+          if (cleanBaseLower.endsWith('/portal/')) {
+            rootBase = cleanBase.slice(0, -'portal/'.length) || '/';
+          } else if (window.X_UI_RESELLER_WEB_PATH) {
+            const slug = `/${String(window.X_UI_RESELLER_WEB_PATH).toLowerCase()}/`;
+            const idx = cleanBaseLower.indexOf(slug);
+            if (idx >= 0) {
+              rootBase = `${cleanBase.substring(0, idx)}/`;
+            }
           }
+          logoutRedirect = isReseller ? `${rootBase}portal` : rootBase;
 
           localStorage.removeItem('daltoon_current_admin');
           sessionStorage.removeItem('daltoon_is_reseller');
