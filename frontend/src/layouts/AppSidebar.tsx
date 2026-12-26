@@ -539,7 +539,7 @@ export default function AppSidebar({ confirmLeave }: AppSidebarProps = {}) {
               rootBase = `${cleanBase.substring(0, idx)}/`;
             }
           }
-          logoutRedirect = isReseller ? `${rootBase}portal` : rootBase;
+          logoutRedirect = rootBase;
 
           localStorage.removeItem('daltoon_current_admin');
           sessionStorage.removeItem('daltoon_is_reseller');
@@ -563,7 +563,7 @@ export default function AppSidebar({ confirmLeave }: AppSidebarProps = {}) {
       }
       navigate(key);
     },
-    [confirmLeave, isReseller, navigate],
+    [confirmLeave, navigate],
   );
 
   const onMenuClick = useCallback<NonNullable<MenuProps['onClick']>>(

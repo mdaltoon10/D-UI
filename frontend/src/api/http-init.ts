@@ -272,7 +272,7 @@ export async function httpRequest(
         sessionStorage.removeItem('daltoon_is_reseller');
         sessionStorage.removeItem('daltoon_reseller_webpath');
         localStorage.removeItem('daltoon_reseller_webpath');
-        window.location.replace(`${rootBase}portal`);
+        window.location.replace(rootBase);
       } else {
         // The panel serves the login page at this URL, so the login returns here.
         window.location.reload();
