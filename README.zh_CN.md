@@ -9,13 +9,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mdaltoon10/D-UI/releases"><img src="https://img.shields.io/github/v/release/mdaltoon10/D-UI" alt="Release"></a>
-  <a href="https://github.com/mdaltoon10/D-UI/actions"><img src="https://img.shields.io/github/actions/workflow/status/mdaltoon10/D-UI/release.yml.svg" alt="Build"></a>
-  <a href="#"><img src="https://img.shields.io/github/go-mod/go-version/mdaltoon10/D-UI.svg" alt="GO Version"></a>
-  <a href="https://github.com/mdaltoon10/D-UI/releases/latest"><img src="https://img.shields.io/github/downloads/mdaltoon10/D-UI/total.svg" alt="Downloads"></a>
+  <a href="https://github.com/mdaltoon10/D-UI/releases"><img src="https://badgen.net/github/release/mdaltoon10/D-UI/stable?label=release" alt="Release"></a>
+  <a href="https://github.com/mdaltoon10/D-UI/actions/workflows/release.yml"><img src="https://github.com/mdaltoon10/D-UI/actions/workflows/release.yml/badge.svg" alt="Build"></a>
+  <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.27.5-00ADD8.svg?longCache=true" alt="Go Version"></a>
+  <a href="https://github.com/mdaltoon10/D-UI/releases/latest"><img src="https://badgen.net/github/assets-dl/mdaltoon10/D-UI?label=downloads" alt="Downloads"></a>
   <a href="https://www.gnu.org/licenses/gpl-3.0.en.html"><img src="https://img.shields.io/badge/license-GPL%20V3-blue.svg?longCache=true" alt="License"></a>
   <a href="https://pkg.go.dev/github.com/mdaltoon10/D-UI/v3"><img src="https://pkg.go.dev/badge/github.com/mdaltoon10/D-UI/v3.svg" alt="Go Reference"></a>
-  <a href="https://goreportcard.com/report/github.com/mdaltoon10/D-UI/v3"><img src="https://goreportcard.com/badge/github.com/mdaltoon10/D-UI/v3" alt="Go Report Card"></a>
 </p>
 
 **D-UI** 是一个先进的开源 Web 控制面板，用于管理 [Xray-core](https://github.com/XTLS/Xray-core) 服务器。它提供简洁、多语言的界面，用于部署、配置和监控各种代理与 VPN 协议——从单台 VPS 到多节点部署。
