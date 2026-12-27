@@ -305,10 +305,12 @@ export default function ClientFormModal({
   const resellerAssignedInboundIds = useMemo(() => {
     if (!isReseller) return [] as number[];
     const multi = (inbounds || [])
-      .filter((ib) => MULTI_CLIENT_PROTOCOLS.has(ib.protocol || ''))
+      .filter((ib) => MULTI_CLIENT_PROTOCOLS.has(ib.protocol || '') && ib.enable)
       .map((ib) => ib.id);
-    return multi.length > 0 ? multi : (inbounds || []).map((ib) => ib.id);
+    if (multi.length > 0) return multi;
+    return (inbounds || []).filter((ib) => ib.enable).map((ib) => ib.id);
   }, [isReseller, inbounds]);
+  const resellerSeededRef = useRef(false);
   const minWireguardDeviceLimit = Math.max(1, (client?.wireguardDevices?.length ?? 0) + 1);
 
   const methods = useForm<Values>({ defaultValues: EMPTY });
@@ -450,6 +452,9 @@ export default function ClientFormModal({
           adTag: MTPROTO_AD_TAG.test(source.adTag.trim()) ? source.adTag : '',
         };
       }
+      const shouldSeedReseller =
+        isReseller && (!policies.inboundIds || policies.inboundIds.length === 0);
+      resellerSeededRef.current = !shouldSeedReseller || resellerAssignedInboundIds.length > 0;
       methods.reset({
         ...EMPTY,
         email: RandomUtil.randomLowerAndNum(10),
@@ -459,9 +464,7 @@ export default function ClientFormModal({
         auth: RandomUtil.randomLowerAndNum(16),
         wgPrivateKey: wgKeypair.privateKey,
         wgPublicKey: wgKeypair.publicKey,
-        ...(isReseller && (!policies.inboundIds || policies.inboundIds.length === 0)
-          ? { inboundIds: resellerAssignedInboundIds }
-          : {}),
+        ...(shouldSeedReseller ? { inboundIds: resellerAssignedInboundIds } : {}),
         ...policies,
       });
     }
@@ -603,10 +606,19 @@ export default function ClientFormModal({
   }, [showMtproto, secret, mtprotoDomain, methods]);
 
   useEffect(() => {
-    if (!open || isEdit || !isReseller) return;
-    if ((inboundIds || []).length > 0 || resellerAssignedInboundIds.length === 0) return;
+    if (!open) {
+      resellerSeededRef.current = false;
+      return;
+    }
+    if (isEdit || !isReseller || resellerSeededRef.current) return;
+    if (resellerAssignedInboundIds.length === 0) return;
+    if ((methods.getValues('inboundIds') || []).length > 0) {
+      resellerSeededRef.current = true;
+      return;
+    }
     methods.setValue('inboundIds', resellerAssignedInboundIds);
-  }, [open, isEdit, isReseller, inboundIds, resellerAssignedInboundIds, methods]);
+    resellerSeededRef.current = true;
+  }, [open, isEdit, isReseller, resellerAssignedInboundIds, methods]);
 
   const effectiveInboundIds = useMemo(() => {
     if (isReseller) {
@@ -824,11 +836,8 @@ export default function ClientFormModal({
       }
       methods.clearErrors('wgKeepAlive');
     }
-    const finalInboundIds =
-      isReseller && (!isEdit || !values.inboundIds || values.inboundIds.length === 0)
-        ? resellerAssignedInboundIds
-        : values.inboundIds;
-    const schema = isEdit || isReseller ? ClientFormSchema : ClientCreateFormSchema;
+    const finalInboundIds = values.inboundIds;
+    const schema = isEdit ? ClientFormSchema : ClientCreateFormSchema;
     const validated = schema.safeParse({
       email: values.email,
       subId: values.subId,
@@ -968,8 +977,8 @@ export default function ClientFormModal({
       if (isEdit && client) {
         const original = new Set(attachedIds || []);
         const next = new Set(finalInboundIds || []);
-        const toAttach = isReseller ? [] : [...next].filter((id) => !original.has(id));
-        const toDetach = isReseller ? [] : [...original].filter((id) => !next.has(id));
+        const toAttach = [...next].filter((id) => !original.has(id));
+        const toDetach = [...original].filter((id) => !next.has(id));
         msg = await save(clientPayload, {
           isEdit: true,
           email: client.email,
@@ -1349,36 +1358,34 @@ export default function ClientFormModal({
                         </Row>
                       )}
 
-                      {!isReseller && (
-                        <Form.Item
-                          label={t('pages.clients.attachedInbounds')}
-                          required={!isEdit}
-                          htmlFor={`${uid}-inbounds`}
-                        >
-                          <SelectAllClearButtons
-                            options={inboundOptions}
-                            value={inboundIds}
-                            onChange={handleInboundChange}
-                          />
-                          <Select
-                            id={`${uid}-inbounds`}
-                            mode="multiple"
-                            tagRender={selectTagRender}
-                            value={inboundIds}
-                            onChange={handleInboundChange}
-                            options={inboundOptions}
-                            placeholder={t('pages.clients.selectInbound')}
-                            placement="topLeft"
-                            listHeight={220}
-                            showSearch={{
-                              filterOption: (input, option) =>
-                                ((option?.label as string) || '')
-                                  .toLowerCase()
-                                  .includes(input.toLowerCase()),
-                            }}
-                          />
-                        </Form.Item>
-                      )}
+                      <Form.Item
+                        label={t('pages.clients.attachedInbounds')}
+                        required={!isEdit}
+                        htmlFor={`${uid}-inbounds`}
+                      >
+                        <SelectAllClearButtons
+                          options={inboundOptions}
+                          value={inboundIds}
+                          onChange={handleInboundChange}
+                        />
+                        <Select
+                          id={`${uid}-inbounds`}
+                          mode="multiple"
+                          tagRender={selectTagRender}
+                          value={inboundIds}
+                          onChange={handleInboundChange}
+                          options={inboundOptions}
+                          placeholder={t('pages.clients.selectInbound')}
+                          placement="topLeft"
+                          listHeight={220}
+                          showSearch={{
+                            filterOption: (input, option) =>
+                              ((option?.label as string) || '')
+                                .toLowerCase()
+                                .includes(input.toLowerCase()),
+                          }}
+                        />
+                      </Form.Item>
 
                       <Form.Item>
                         <Switch

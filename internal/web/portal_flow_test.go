@@ -8,6 +8,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -301,6 +302,124 @@ func TestPortalLoginAndNoRedirectLoop(t *testing.T) {
 				if !strings.Contains(html, `window.X_UI_RESELLER_USER="DealerOne"`) {
 					t.Fatalf("GET %s missing X_UI_RESELLER_USER", target)
 				}
+			}
+
+			// 8. Reseller inbound scope enforcement:
+			//    Seed 3 inbounds (2 assigned to DealerOne, 1 forbidden) and verify options,
+			//    client creation with a specific subset, and attach/detach authorization.
+			db := database.GetDB()
+			var owner model.User
+			if err := db.First(&owner).Error; err != nil {
+				t.Fatalf("load owner: %v", err)
+			}
+			allowed1 := model.Inbound{UserId: owner.Id, Tag: "vless-allowed-1", Remark: "Allowed 1", Enable: true, Port: 21001, Protocol: model.VLESS, Settings: `{"clients":[]}`, StreamSettings: `{"network":"tcp"}`}
+			allowed2 := model.Inbound{UserId: owner.Id, Tag: "vless-allowed-2", Remark: "Allowed 2", Enable: true, Port: 21002, Protocol: model.VLESS, Settings: `{"clients":[]}`, StreamSettings: `{"network":"tcp"}`}
+			forbidden := model.Inbound{UserId: owner.Id, Tag: "vless-forbidden", Remark: "Forbidden", Enable: true, Port: 21003, Protocol: model.VLESS, Settings: `{"clients":[]}`, StreamSettings: `{"network":"tcp"}`}
+			for _, ib := range []*model.Inbound{&allowed1, &allowed2, &forbidden} {
+				if err := db.Create(ib).Error; err != nil {
+					t.Fatalf("seed inbound %s: %v", ib.Tag, err)
+				}
+			}
+			if err := db.Model(&model.ResellerAdmin{}).
+				Where("LOWER(TRIM(username)) = LOWER(TRIM(?))", "DealerOne").
+				Update("inbounds", strconv.Itoa(allowed1.Id)+","+strconv.Itoa(allowed2.Id)).Error; err != nil {
+				t.Fatalf("assign reseller inbounds: %v", err)
+			}
+
+			optResp, err := client.Get(srv.URL + trimmed + "/portal/panel/api/inbounds/options")
+			if err != nil {
+				t.Fatalf("GET inbound options: %v", err)
+			}
+			var optEnvelope struct {
+				Success bool `json:"success"`
+				Obj     []struct {
+					Id int `json:"id"`
+				} `json:"obj"`
+			}
+			if err := json.NewDecoder(optResp.Body).Decode(&optEnvelope); err != nil {
+				optResp.Body.Close()
+				t.Fatalf("decode inbound options: %v", err)
+			}
+			optResp.Body.Close()
+			if optResp.StatusCode != http.StatusOK || !optEnvelope.Success || len(optEnvelope.Obj) != 2 {
+				t.Fatalf("unexpected inbound options: status=%d envelope=%+v", optResp.StatusCode, optEnvelope)
+			}
+			gotOptIDs := map[int]bool{}
+			for _, o := range optEnvelope.Obj {
+				gotOptIDs[o.Id] = true
+			}
+			if !gotOptIDs[allowed1.Id] || !gotOptIDs[allowed2.Id] || gotOptIDs[forbidden.Id] {
+				t.Fatalf("unexpected allowed option IDs %+v", gotOptIDs)
+			}
+
+			panelCSRF := fetchPortalCSRFToken(t, client, srv.URL+trimmed+"/portal/panel/csrf-token")
+			subsetEmail := "reseller-subset@test"
+			addStatus, addBody := postJSON(t, client, srv.URL+trimmed+"/portal/panel/api/clients/add", panelCSRF, map[string]any{
+				"client": map[string]any{
+					"email":  subsetEmail,
+					"id":     "11111111-1111-4111-8111-111111111111",
+					"enable": true,
+					"subId":  "reseller-sub-1",
+				},
+				"inboundIds": []int{allowed1.Id},
+			}, nil)
+			if addStatus != http.StatusOK || addBody["success"] != true {
+				t.Fatalf("reseller create subset failed: status=%d body=%+v", addStatus, addBody)
+			}
+			var rec model.ClientRecord
+			if err := db.Where("LOWER(email) = LOWER(?)", subsetEmail).First(&rec).Error; err != nil {
+				t.Fatalf("load created client record: %v", err)
+			}
+			var attached []int
+			if err := db.Model(&model.ClientInbound{}).Where("client_id = ?", rec.Id).Pluck("inbound_id", &attached).Error; err != nil {
+				t.Fatalf("pluck attached inbounds: %v", err)
+			}
+			if len(attached) != 1 || attached[0] != allowed1.Id {
+				t.Fatalf("expected client attached ONLY to [%d], got %v", allowed1.Id, attached)
+			}
+
+			for name, badIDs := range map[string][]int{
+				"empty":     {},
+				"forbidden": {forbidden.Id},
+				"mixed":     {allowed1.Id, forbidden.Id},
+			} {
+				st, _ := postJSON(t, client, srv.URL+trimmed+"/portal/panel/api/clients/add", panelCSRF, map[string]any{
+					"client": map[string]any{
+						"email":  "bad-" + name + "@test",
+						"id":     "22222222-2222-4222-8222-222222222222",
+						"enable": true,
+						"subId":  "bad-" + name,
+					},
+					"inboundIds": badIDs,
+				}, nil)
+				if st != http.StatusForbidden {
+					t.Fatalf("expected 403 for reseller create (%s), got %d", name, st)
+				}
+			}
+
+			attachBadStatus, _ := postJSON(t, client, srv.URL+trimmed+"/portal/panel/api/clients/"+subsetEmail+"/attach", panelCSRF, map[string]any{
+				"inboundIds": []int{forbidden.Id},
+			}, nil)
+			if attachBadStatus != http.StatusForbidden {
+				t.Fatalf("expected 403 attaching forbidden inbound, got %d", attachBadStatus)
+			}
+			attachOkStatus, attachOkBody := postJSON(t, client, srv.URL+trimmed+"/portal/panel/api/clients/"+subsetEmail+"/attach", panelCSRF, map[string]any{
+				"inboundIds": []int{allowed2.Id},
+			}, nil)
+			if attachOkStatus != http.StatusOK || attachOkBody["success"] != true {
+				t.Fatalf("expected attach allowed2 to succeed, got status=%d body=%+v", attachOkStatus, attachOkBody)
+			}
+			detachBadStatus, _ := postJSON(t, client, srv.URL+trimmed+"/portal/panel/api/clients/"+subsetEmail+"/detach", panelCSRF, map[string]any{
+				"inboundIds": []int{forbidden.Id},
+			}, nil)
+			if detachBadStatus != http.StatusForbidden {
+				t.Fatalf("expected 403 detaching forbidden inbound, got %d", detachBadStatus)
+			}
+			detachOkStatus, detachOkBody := postJSON(t, client, srv.URL+trimmed+"/portal/panel/api/clients/"+subsetEmail+"/detach", panelCSRF, map[string]any{
+				"inboundIds": []int{allowed1.Id},
+			}, nil)
+			if detachOkStatus != http.StatusOK || detachOkBody["success"] != true {
+				t.Fatalf("expected detach allowed1 to succeed, got status=%d body=%+v", detachOkStatus, detachOkBody)
 			}
 		})
 	}

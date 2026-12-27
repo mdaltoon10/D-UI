@@ -132,10 +132,7 @@ func (a *ClientController) ensureMaster(c *gin.Context) bool {
 	return true
 }
 
-func (a *ClientController) filterResellerInbounds(c *gin.Context, inboundIds []int) ([]int, error) {
-	if !session.IsResellerLogin(c) {
-		return inboundIds, nil
-	}
+func (a *ClientController) resellerAllowedInboundSet(c *gin.Context) (map[int]bool, error) {
 	resellerId := session.GetLoginReseller(c)
 	resellerUser := session.GetLoginResellerUsername(c)
 	var admin model.ResellerAdmin
@@ -143,14 +140,14 @@ func (a *ClientController) filterResellerInbounds(c *gin.Context, inboundIds []i
 	if strings.TrimSpace(resellerId) != "" {
 		q = q.Where("id = ?", strings.TrimSpace(resellerId))
 	} else {
-		q = q.Where("LOWER(username) = LOWER(?)", resellerUser)
+		q = q.Where("LOWER(TRIM(username)) = LOWER(TRIM(?))", resellerUser)
 	}
 	if err := q.First(&admin).Error; err != nil {
 		return nil, err
 	}
 	allowed := parseResellerInboundIDs(admin.Inbounds)
 	if len(allowed) == 0 {
-		return []int{}, nil
+		return map[int]bool{}, nil
 	}
 	allowedList := make([]int, 0, len(allowed))
 	for id := range allowed {
@@ -168,6 +165,20 @@ func (a *ClientController) filterResellerInbounds(c *gin.Context, inboundIds []i
 			}
 		}
 	}
+	return allowed, nil
+}
+
+func (a *ClientController) filterResellerInbounds(c *gin.Context, inboundIds []int) ([]int, error) {
+	if !session.IsResellerLogin(c) {
+		return inboundIds, nil
+	}
+	allowed, err := a.resellerAllowedInboundSet(c)
+	if err != nil {
+		return nil, err
+	}
+	if len(allowed) == 0 {
+		return []int{}, nil
+	}
 	if len(inboundIds) == 0 {
 		out := make([]int, 0, len(allowed))
 		for id := range allowed {
@@ -176,13 +187,42 @@ func (a *ClientController) filterResellerInbounds(c *gin.Context, inboundIds []i
 		slices.Sort(out)
 		return out, nil
 	}
+	seen := make(map[int]bool, len(inboundIds))
 	out := make([]int, 0, len(inboundIds))
 	for _, id := range inboundIds {
-		if allowed[id] {
+		if allowed[id] && !seen[id] {
+			seen[id] = true
 			out = append(out, id)
 		}
 	}
 	return out, nil
+}
+
+// requireResellerInbounds strictly verifies every requested inbound ID belongs
+// to the reseller's owner-assigned list. Any empty selection or unauthorized ID
+// aborts the request with 403 Forbidden instead of silently falling back.
+func (a *ClientController) requireResellerInbounds(c *gin.Context, inboundIds []int) ([]int, bool) {
+	if !session.IsResellerLogin(c) {
+		return inboundIds, true
+	}
+	allowed, err := a.resellerAllowedInboundSet(c)
+	if err != nil || len(allowed) == 0 || len(inboundIds) == 0 {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "msg": "No permitted inbounds selected"})
+		return nil, false
+	}
+	seen := make(map[int]bool, len(inboundIds))
+	out := make([]int, 0, len(inboundIds))
+	for _, id := range inboundIds {
+		if !allowed[id] {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "msg": "No permitted inbounds selected"})
+			return nil, false
+		}
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out, true
 }
 
 func (a *ClientController) checkResellerAccess(c *gin.Context, emails ...string) bool {
@@ -271,6 +311,9 @@ func (a *ClientController) listPaged(c *gin.Context) {
 }
 
 func (a *ClientController) attachCandidates(c *gin.Context) {
+	if !a.ensureMaster(c) {
+		return
+	}
 	var params service.AttachCandidateParams
 	if err := c.ShouldBindQuery(&params); err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.obtain"), err)
@@ -285,6 +328,9 @@ func (a *ClientController) attachCandidates(c *gin.Context) {
 }
 
 func (a *ClientController) userSuggestions(c *gin.Context) {
+	if !a.ensureMaster(c) {
+		return
+	}
 	result, err := a.clientService.ListUserSuggestions(c.Request.Context(), c.Query("search"))
 	jsonObj(c, result, err)
 }
@@ -363,6 +409,9 @@ func (a *ClientController) lookupSubLinkIdentities(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), fmt.Errorf("provide between 1 and %d client emails", maxSubLinkLookupEmails))
 		return
 	}
+	if !a.checkResellerAccess(c, req.Emails...) {
+		return
+	}
 	rows, err := a.clientService.LookupSubLinkIdentities(c.Request.Context(), req.Emails)
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.obtain"), err)
@@ -374,6 +423,16 @@ func (a *ClientController) lookupSubLinkIdentities(c *gin.Context) {
 
 func (a *ClientController) getBySubId(c *gin.Context) {
 	records, err := a.clientService.GetRecordsBySubID(c.Param("subId"))
+	if err == nil && session.IsResellerLogin(c) {
+		resellerUsername := strings.TrimSpace(session.GetLoginResellerUsername(c))
+		filtered := make([]*model.ClientRecord, 0, len(records))
+		for _, r := range records {
+			if r != nil && resellerUsername != "" && strings.EqualFold(strings.TrimSpace(r.CreatedBy), resellerUsername) {
+				filtered = append(filtered, r)
+			}
+		}
+		records = filtered
+	}
 	if err == nil && len(records) == 0 {
 		err = gorm.ErrRecordNotFound
 	}
@@ -400,6 +459,16 @@ func (a *ClientController) getByTgId(c *gin.Context) {
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.obtain"), err)
 		return
+	}
+	if session.IsResellerLogin(c) {
+		resellerUsername := strings.TrimSpace(session.GetLoginResellerUsername(c))
+		filtered := make([]*model.ClientRecord, 0, len(records))
+		for _, r := range records {
+			if r != nil && resellerUsername != "" && strings.EqualFold(strings.TrimSpace(r.CreatedBy), resellerUsername) {
+				filtered = append(filtered, r)
+			}
+		}
+		records = filtered
 	}
 	results, err := a.clientService.BuildClientPayloads(&a.inboundService, records)
 	if err != nil {
@@ -451,9 +520,8 @@ func (a *ClientController) create(c *gin.Context) {
 			}
 		}
 		payload.Client.CreatedBy = resellerUsername
-		filteredIds, fErr := a.filterResellerInbounds(c, nil)
-		if fErr != nil || len(filteredIds) == 0 {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "msg": "No permitted inbounds selected"})
+		filteredIds, ok := a.requireResellerInbounds(c, payload.InboundIds)
+		if !ok {
 			return
 		}
 		payload.InboundIds = filteredIds
@@ -496,10 +564,9 @@ func (a *ClientController) update(c *gin.Context) {
 	}
 	inboundFilter := parseInboundIdsQuery(c.Query("inboundIds"))
 	if session.IsResellerLogin(c) && len(inboundFilter) > 0 {
-		var fErr error
-		inboundFilter, fErr = a.filterResellerInbounds(c, inboundFilter)
-		if fErr != nil || len(inboundFilter) == 0 {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "msg": "No permitted inbounds selected"})
+		var ok bool
+		inboundFilter, ok = a.requireResellerInbounds(c, inboundFilter)
+		if !ok {
 			return
 		}
 	}
@@ -768,9 +835,8 @@ func (a *ClientController) attach(c *gin.Context) {
 		return
 	}
 	if session.IsResellerLogin(c) {
-		filteredIds, fErr := a.filterResellerInbounds(c, body.InboundIds)
-		if fErr != nil || len(filteredIds) == 0 {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "msg": "No permitted inbounds selected"})
+		filteredIds, ok := a.requireResellerInbounds(c, body.InboundIds)
+		if !ok {
 			return
 		}
 		body.InboundIds = filteredIds
@@ -961,9 +1027,8 @@ func (a *ClientController) bulkAttach(c *gin.Context) {
 		return
 	}
 	if session.IsResellerLogin(c) {
-		filteredIds, fErr := a.filterResellerInbounds(c, req.InboundIds)
-		if fErr != nil || len(filteredIds) == 0 {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "msg": "No permitted inbounds selected"})
+		filteredIds, ok := a.requireResellerInbounds(c, req.InboundIds)
+		if !ok {
 			return
 		}
 		req.InboundIds = filteredIds
@@ -1011,9 +1076,8 @@ func (a *ClientController) bulkDetach(c *gin.Context) {
 		return
 	}
 	if session.IsResellerLogin(c) {
-		filteredIds, fErr := a.filterResellerInbounds(c, req.InboundIds)
-		if fErr != nil || len(filteredIds) == 0 {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "msg": "No permitted inbounds selected"})
+		filteredIds, ok := a.requireResellerInbounds(c, req.InboundIds)
+		if !ok {
 			return
 		}
 		req.InboundIds = filteredIds
@@ -1148,9 +1212,8 @@ func (a *ClientController) bulkCreate(c *gin.Context) {
 		}
 		for i := range payloads {
 			payloads[i].Client.CreatedBy = resellerUsername
-			filteredIds, fErr := a.filterResellerInbounds(c, nil)
-			if fErr != nil || len(filteredIds) == 0 {
-				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "msg": "No permitted inbounds selected"})
+			filteredIds, ok := a.requireResellerInbounds(c, payloads[i].InboundIds)
+			if !ok {
 				return
 			}
 			payloads[i].InboundIds = filteredIds
@@ -1262,12 +1325,20 @@ func (a *ClientController) importClients(c *gin.Context) {
 		resellerUsername := session.GetLoginResellerUsername(c)
 		for i := range items {
 			items[i].Client.CreatedBy = resellerUsername
-			filteredIds, fErr := a.filterResellerInbounds(c, nil)
-			if fErr != nil || len(filteredIds) == 0 {
-				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "msg": "No permitted inbounds selected"})
-				return
+			if len(items[i].InboundIds) > 0 {
+				filteredIds, ok := a.requireResellerInbounds(c, items[i].InboundIds)
+				if !ok {
+					return
+				}
+				items[i].InboundIds = filteredIds
+			} else {
+				filteredIds, fErr := a.filterResellerInbounds(c, nil)
+				if fErr != nil || len(filteredIds) == 0 {
+					c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "msg": "No permitted inbounds selected"})
+					return
+				}
+				items[i].InboundIds = filteredIds
 			}
-			items[i].InboundIds = filteredIds
 		}
 	}
 	result, needRestart, err := a.clientService.ImportClients(&a.inboundService, items)
@@ -1585,6 +1656,13 @@ func (a *ClientController) detach(c *gin.Context) {
 	} else if err := c.ShouldBindJSON(&body); err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
+	}
+	if session.IsResellerLogin(c) {
+		filteredIds, ok := a.requireResellerInbounds(c, body.InboundIds)
+		if !ok {
+			return
+		}
+		body.InboundIds = filteredIds
 	}
 	clientSvc := a.clientService.TrackNodeApplies()
 	needRestart, err := clientSvc.DetachByEmailMany(&a.inboundService, email, body.InboundIds)

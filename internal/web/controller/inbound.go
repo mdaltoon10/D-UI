@@ -255,10 +255,13 @@ func filterResellerAllowedInbounds(c *gin.Context, inbounds []*model.Inbound) []
 	if !session.IsResellerLogin(c) {
 		return inbounds
 	}
-	resellerId := session.GetLoginReseller(c)
+	resellerId := strings.TrimSpace(session.GetLoginReseller(c))
+	resellerUser := strings.TrimSpace(session.GetLoginResellerUsername(c))
 	var admin model.ResellerAdmin
 	if resellerId != "" {
 		database.GetDB().Where("id = ?", resellerId).First(&admin)
+	} else if resellerUser != "" {
+		database.GetDB().Where("LOWER(TRIM(username)) = LOWER(TRIM(?))", resellerUser).First(&admin)
 	}
 	allowed := parseResellerInboundIDs(admin.Inbounds)
 	resellerUsername := admin.Username
@@ -311,10 +314,13 @@ func filterResellerAllowedOptions(c *gin.Context, options []service.InboundOptio
 	if !session.IsResellerLogin(c) {
 		return options
 	}
-	resellerId := session.GetLoginReseller(c)
+	resellerId := strings.TrimSpace(session.GetLoginReseller(c))
+	resellerUser := strings.TrimSpace(session.GetLoginResellerUsername(c))
 	var admin model.ResellerAdmin
 	if resellerId != "" {
 		database.GetDB().Where("id = ?", resellerId).First(&admin)
+	} else if resellerUser != "" {
+		database.GetDB().Where("LOWER(TRIM(username)) = LOWER(TRIM(?))", resellerUser).First(&admin)
 	}
 	allowed := parseResellerInboundIDs(admin.Inbounds)
 	out := make([]service.InboundOption, 0, len(options))

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   AutoComplete,
@@ -107,10 +107,12 @@ export default function ClientBulkAddModal({
   const resellerAssignedInboundIds = useMemo(() => {
     if (!isReseller) return [] as number[];
     const multi = (inbounds || [])
-      .filter((ib) => MULTI_CLIENT_PROTOCOLS.has(ib.protocol || ''))
+      .filter((ib) => MULTI_CLIENT_PROTOCOLS.has(ib.protocol || '') && ib.enable)
       .map((ib) => ib.id);
-    return multi.length > 0 ? multi : (inbounds || []).map((ib) => ib.id);
+    if (multi.length > 0) return multi;
+    return (inbounds || []).filter((ib) => ib.enable).map((ib) => ib.id);
   }, [isReseller, inbounds]);
+  const resellerSeededRef = useRef(false);
   const fail2ban = useFail2banStatusQuery();
   const limitIpDisabled = !fail2ban.usable;
   const limitIpNotice = getLimitIpNotice(fail2ban, t);
@@ -119,18 +121,26 @@ export default function ClientBulkAddModal({
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
+      resellerSeededRef.current = !isReseller || resellerAssignedInboundIds.length > 0;
       methods.reset({
         ...EMPTY,
         inboundIds: isReseller ? resellerAssignedInboundIds : [],
       });
       setDelayedStart(false);
+    } else {
+      resellerSeededRef.current = false;
     }
   }
   useEffect(() => {
-    if (!open || !isReseller) return;
-    if ((inboundIds || []).length > 0 || resellerAssignedInboundIds.length === 0) return;
+    if (!open || !isReseller || resellerSeededRef.current) return;
+    if (resellerAssignedInboundIds.length === 0) return;
+    if ((methods.getValues('inboundIds') || []).length > 0) {
+      resellerSeededRef.current = true;
+      return;
+    }
     methods.setValue('inboundIds', resellerAssignedInboundIds);
-  }, [open, isReseller, inboundIds, resellerAssignedInboundIds, methods]);
+    resellerSeededRef.current = true;
+  }, [open, isReseller, resellerAssignedInboundIds, methods]);
 
   const flowCapableIds = useMemo(() => {
     const ids = new Set<number>();
@@ -204,13 +214,10 @@ export default function ClientBulkAddModal({
 
   async function submit() {
     const current = methods.getValues();
-    const finalInboundIds =
-      isReseller && (!current.inboundIds || current.inboundIds.length === 0)
-        ? resellerAssignedInboundIds
-        : current.inboundIds;
+    const finalInboundIds = current.inboundIds || [];
     const validated = ClientBulkAddFormSchema.safeParse({
       ...current,
-      inboundIds: isReseller && finalInboundIds.length === 0 ? [0] : finalInboundIds,
+      inboundIds: finalInboundIds,
     });
     if (!validated.success) {
       messageApi.error(t(validated.error.issues[0]?.message ?? 'somethingWentWrong'));
@@ -290,32 +297,30 @@ export default function ClientBulkAddModal({
       >
         <FormProvider {...methods}>
           <Form colon={false} labelCol={{ sm: { span: 8 } }} wrapperCol={{ sm: { span: 14 } }}>
-            {!isReseller && (
-              <Form.Item
-                label={t('pages.clients.attachedInbounds')}
-                required
-                htmlFor={`${uid}-inbounds`}
-              >
-                <SelectAllClearButtons
-                  options={inboundOptions}
-                  value={inboundIds}
-                  onChange={(v) => methods.setValue('inboundIds', v)}
-                />
-                <Select
-                  id={`${uid}-inbounds`}
-                  mode="multiple"
-                  tagRender={selectTagRender}
-                  value={inboundIds}
-                  onChange={(v) => methods.setValue('inboundIds', v)}
-                  options={inboundOptions}
-                  placeholder={t('pages.clients.selectInbound')}
-                  showSearch={{
-                    filterOption: (input, option) =>
-                      ((option?.label as string) || '').toLowerCase().includes(input.toLowerCase()),
-                  }}
-                />
-              </Form.Item>
-            )}
+            <Form.Item
+              label={t('pages.clients.attachedInbounds')}
+              required
+              htmlFor={`${uid}-inbounds`}
+            >
+              <SelectAllClearButtons
+                options={inboundOptions}
+                value={inboundIds}
+                onChange={(v) => methods.setValue('inboundIds', v)}
+              />
+              <Select
+                id={`${uid}-inbounds`}
+                mode="multiple"
+                tagRender={selectTagRender}
+                value={inboundIds}
+                onChange={(v) => methods.setValue('inboundIds', v)}
+                options={inboundOptions}
+                placeholder={t('pages.clients.selectInbound')}
+                showSearch={{
+                  filterOption: (input, option) =>
+                    ((option?.label as string) || '').toLowerCase().includes(input.toLowerCase()),
+                }}
+              />
+            </Form.Item>
 
             <FormField name="emailMethod" label={t('pages.clients.method')}>
               <Select
