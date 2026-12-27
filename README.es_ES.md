@@ -11,9 +11,9 @@
 <p align="center">
   <a href="https://github.com/mdaltoon10/D-UI/releases"><img src="https://badgen.net/github/release/mdaltoon10/D-UI/stable?label=release" alt="Release"></a>
   <a href="https://github.com/mdaltoon10/D-UI/actions/workflows/release.yml"><img src="https://github.com/mdaltoon10/D-UI/actions/workflows/release.yml/badge.svg" alt="Build"></a>
-  <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.27.5-00ADD8.svg?longCache=true" alt="Go Version"></a>
+  <a href="https://go.dev/"><img src="https://badgen.net/badge/Go/1.27.5/00ADD8" alt="Go Version"></a>
   <a href="https://github.com/mdaltoon10/D-UI/releases/latest"><img src="https://badgen.net/github/assets-dl/mdaltoon10/D-UI?label=downloads" alt="Downloads"></a>
-  <a href="https://www.gnu.org/licenses/gpl-3.0.en.html"><img src="https://img.shields.io/badge/license-GPL%20V3-blue.svg?longCache=true" alt="License"></a>
+  <a href="https://www.gnu.org/licenses/gpl-3.0.en.html"><img src="https://badgen.net/badge/license/GPL%20V3/blue" alt="License"></a>
   <a href="https://pkg.go.dev/github.com/mdaltoon10/D-UI/v3"><img src="https://pkg.go.dev/badge/github.com/mdaltoon10/D-UI/v3.svg" alt="Go Reference"></a>
 </p>
 
