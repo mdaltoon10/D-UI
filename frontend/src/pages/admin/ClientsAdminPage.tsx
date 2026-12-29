@@ -1060,7 +1060,7 @@ export default function ClientsAdminPage() {
           );
         }
         return (
-          <Tag color={record.enable ? 'success' : 'default'} style={{ borderRadius: 6 }}>
+          <Tag color={record.enable ? 'success' : 'red'} style={{ borderRadius: 6 }}>
             {record.enable ? adminDict.statusActive : adminDict.statusDisabled}
           </Tag>
         );

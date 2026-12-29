@@ -247,7 +247,8 @@ export default function AdminAccessPage() {
     setTogglingId(admin.id);
     const res = await HttpUtil.post('/panel/api/admins/update', {
       ...admin,
-      enable: next
+      enable: next,
+      preserveExpiry: true
     }, { headers: { 'Content-Type': 'application/json' } });
     if (res.success) {
       messageApi.success(t('success'));
@@ -313,7 +314,8 @@ export default function AdminAccessPage() {
       if (admin) {
         await HttpUtil.post('/panel/api/admins/update', {
           ...admin,
-          enable
+          enable,
+          preserveExpiry: true
         }, { headers: { 'Content-Type': 'application/json' } });
       }
     }
@@ -435,8 +437,7 @@ export default function AdminAccessPage() {
   };
 
   const statusColor = (admin: ResellerAdmin) => {
-    if (isExpired(admin)) return 'red';
-    if (admin.enable === false) return 'gray';
+    if (isExpired(admin) || admin.enable === false) return 'red';
     return 'green';
   };
 
@@ -484,7 +485,7 @@ export default function AdminAccessPage() {
             <Statistic
               title={dict.statsDisabled}
               value={String(stats.disabled)}
-              prefix={<span className="dot dot-gray" />}
+              prefix={<span className="dot dot-red" />}
             />
           </Col>
           <Col xs={24} sm={16} md={8}>
@@ -614,9 +615,10 @@ export default function AdminAccessPage() {
               const ratio = hasQuota ? usedBytes / totalQuotaBytes : 0;
               const progressPercentage = hasQuota ? Math.min(100, ratio * 100) : 100;
               const depleted = isExpired(row);
+              const isRed = depleted || row.enable === false;
               const cardClass = ['client-card'];
               if (isSelected) cardClass.push('is-selected');
-              if (depleted) cardClass.push('is-depleted');
+              if (isRed) cardClass.push('is-depleted');
               
               return (
                 <div key={row.id} className={cardClass.join(' ')} style={{ transition: 'all 0.2s' }}>
@@ -638,7 +640,7 @@ export default function AdminAccessPage() {
                     </span>
 
                     {depleted && <Tag color="red" className="status-tag">{dict.statusExpired}</Tag>}
-                    {!depleted && row.enable === false && <Tag color="default" className="status-tag">{dict.statusDisabled}</Tag>}
+                    {!depleted && row.enable === false && <Tag color="red" className="status-tag">{dict.statusDisabled}</Tag>}
 
                     <div className="card-actions">
                       <Tooltip title={isFa ? 'کپی لینک ورود پورتال' : 'Copy portal login link'}>

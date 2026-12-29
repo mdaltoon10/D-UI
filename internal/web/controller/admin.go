@@ -154,8 +154,9 @@ type adminForm struct {
 	Days        int     `json:"days"`
 	WebPath     string  `json:"webPath"`
 	Inbounds    []int   `json:"inbounds"`
-	Enable      bool    `json:"enable"`
-	ClientLimit int     `json:"clientLimit"`
+	Enable         bool    `json:"enable"`
+	ClientLimit    int     `json:"clientLimit"`
+	PreserveExpiry bool    `json:"preserveExpiry"`
 }
 
 func (a *AdminController) add(c *gin.Context) {
@@ -242,11 +243,25 @@ func (a *AdminController) update(c *gin.Context) {
 	
 	inbBytes, _ := json.Marshal(form.Inbounds)
 	
+	var existing model.ResellerAdmin
+	var oldInboundIds []int
+	queryExisting := database.GetDB().Where("LOWER(username) = LOWER(?)", username)
+	if strings.TrimSpace(form.Id) != "" {
+		queryExisting = database.GetDB().Where("id = ?", strings.TrimSpace(form.Id))
+	}
+	if err := queryExisting.First(&existing).Error; err == nil {
+		_ = json.Unmarshal([]byte(existing.Inbounds), &oldInboundIds)
+	}
+
+	days := form.Days
 	expiry := int64(0)
-	if form.Days > 0 {
+	if form.PreserveExpiry && existing.Id != "" {
+		days = existing.Days
+		expiry = existing.ExpiryTime
+	} else if form.Days > 0 {
 		expiry = time.Now().UnixMilli() + int64(form.Days)*24*3600*1000
 	}
-	
+
 	password := form.Password
 	if password != "" {
 		hashed, err := crypto.HashPasswordAsBcrypt(password)
@@ -264,22 +279,12 @@ func (a *AdminController) update(c *gin.Context) {
 		Password:    password,
 		RawPassword: form.Password,
 		VolumeGB:    form.VolumeGB,
-		Days:        form.Days,
+		Days:        days,
 		WebPath:     webPath,
 		Inbounds:    string(inbBytes),
 		ExpiryTime:  expiry,
 		Enable:      form.Enable,
 		ClientLimit: form.ClientLimit,
-	}
-	
-	var existing model.ResellerAdmin
-	var oldInboundIds []int
-	queryExisting := database.GetDB().Where("LOWER(username) = LOWER(?)", username)
-	if strings.TrimSpace(form.Id) != "" {
-		queryExisting = database.GetDB().Where("id = ?", strings.TrimSpace(form.Id))
-	}
-	if err := queryExisting.First(&existing).Error; err == nil {
-		_ = json.Unmarshal([]byte(existing.Inbounds), &oldInboundIds)
 	}
 
 	err := a.adminService.UpdateAdmin(admin)

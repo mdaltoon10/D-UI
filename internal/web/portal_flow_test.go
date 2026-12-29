@@ -585,6 +585,40 @@ func TestPortalLoginAndNoRedirectLoop(t *testing.T) {
 			if !rejected {
 				t.Fatal("explicit bulkAttach job did not finish in time")
 			}
+
+			// 10. Toggling a reseller disabled with preserveExpiry=true keeps its exact
+			//     expiry timestamp so remaining days continue counting down normally.
+			var dealer model.ResellerAdmin
+			if err := db.Where("LOWER(TRIM(username)) = LOWER(TRIM(?))", "DealerOne").First(&dealer).Error; err != nil {
+				t.Fatalf("load dealer: %v", err)
+			}
+			origExpiry := time.Now().Add(15 * 24 * time.Hour).UnixMilli()
+			if err := db.Model(&model.ResellerAdmin{}).Where("id = ?", dealer.Id).Updates(map[string]any{
+				"days":        30,
+				"expiry_time": origExpiry,
+			}).Error; err != nil {
+				t.Fatalf("seed dealer expiry: %v", err)
+			}
+			toggleStatus, toggleBody := postJSON(t, ownerClient, srv.URL+trimmed+"/panel/api/admins/update", ownerPanelCSRF, map[string]any{
+				"id":             dealer.Id,
+				"remark":         dealer.Remark,
+				"username":       dealer.Username,
+				"volumeGB":       dealer.VolumeGB,
+				"days":           30,
+				"inbounds":       []int{allowed1.Id, allowed2.Id},
+				"enable":         false,
+				"preserveExpiry": true,
+			}, nil)
+			if toggleStatus != http.StatusOK || toggleBody["success"] != true {
+				t.Fatalf("disable dealer with preserveExpiry failed: status=%d body=%+v", toggleStatus, toggleBody)
+			}
+			var afterDisable model.ResellerAdmin
+			if err := db.Where("id = ?", dealer.Id).First(&afterDisable).Error; err != nil {
+				t.Fatalf("reload dealer after disable: %v", err)
+			}
+			if afterDisable.Enable || afterDisable.ExpiryTime != origExpiry {
+				t.Fatalf("expected disabled dealer to keep expiry %d, got enable=%v expiry=%d", origExpiry, afterDisable.Enable, afterDisable.ExpiryTime)
+			}
 		})
 	}
 }
