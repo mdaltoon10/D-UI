@@ -384,12 +384,16 @@ export default function AdminAccessPage() {
     let disabled = 0;
     let totalAllocatedGB = 0;
 
+    const now = Date.now();
     admins.forEach(a => {
       totalAllocatedGB += (a.volumeGB || 0);
-      if (a.enable === false) {
-        disabled++;
-      } else if (a.expiryTime && a.expiryTime < Date.now()) {
+      const timeExpired = (a.expiryTime || 0) > 0 && a.expiryTime <= now;
+      const quotaBytes = (a.volumeGB || 0) * 1024 * 1024 * 1024;
+      const quotaExhausted = quotaBytes > 0 && (a.trafficUsedBytes || 0) >= quotaBytes;
+      if (timeExpired || quotaExhausted) {
         expired++;
+      } else if (a.enable === false) {
+        disabled++;
       } else {
         active++;
       }
@@ -417,13 +421,22 @@ export default function AdminAccessPage() {
     }
   };
 
+  const isTimeExpired = (admin: ResellerAdmin) => {
+    return (admin.expiryTime || 0) > 0 && admin.expiryTime <= Date.now();
+  };
+
+  const isQuotaExhausted = (admin: ResellerAdmin) => {
+    const quotaBytes = (admin.volumeGB || 0) * 1024 * 1024 * 1024;
+    return quotaBytes > 0 && (admin.trafficUsedBytes || 0) >= quotaBytes;
+  };
+
   const isExpired = (admin: ResellerAdmin) => {
-    return admin.expiryTime > 0 && admin.expiryTime < Date.now();
+    return isTimeExpired(admin) || isQuotaExhausted(admin);
   };
 
   const statusColor = (admin: ResellerAdmin) => {
-    if (admin.enable === false) return 'gray';
     if (isExpired(admin)) return 'red';
+    if (admin.enable === false) return 'gray';
     return 'green';
   };
 
@@ -600,9 +613,13 @@ export default function AdminAccessPage() {
               const hasQuota = totalQuotaBytes > 0;
               const ratio = hasQuota ? usedBytes / totalQuotaBytes : 0;
               const progressPercentage = hasQuota ? Math.min(100, ratio * 100) : 100;
+              const depleted = isExpired(row);
+              const cardClass = ['client-card'];
+              if (isSelected) cardClass.push('is-selected');
+              if (depleted) cardClass.push('is-depleted');
               
               return (
-                <div key={row.id} className={`client-card${isSelected ? ' is-selected' : ''}`} style={{ transition: 'all 0.2s' }}>
+                <div key={row.id} className={cardClass.join(' ')} style={{ transition: 'all 0.2s' }}>
                   <div className="card-head">
                     <Checkbox
                       checked={isSelected}
@@ -620,8 +637,8 @@ export default function AdminAccessPage() {
                       {row.remark || row.username}
                     </span>
 
-                    {isExpired(row) && <Tag color="red" className="status-tag">{dict.statusExpired}</Tag>}
-                    {row.enable === false && <Tag color="default" className="status-tag">{dict.statusDisabled}</Tag>}
+                    {depleted && <Tag color="red" className="status-tag">{dict.statusExpired}</Tag>}
+                    {!depleted && row.enable === false && <Tag color="default" className="status-tag">{dict.statusDisabled}</Tag>}
 
                     <div className="card-actions">
                       <Tooltip title={isFa ? 'کپی لینک ورود پورتال' : 'Copy portal login link'}>
@@ -959,7 +976,7 @@ export default function AdminAccessPage() {
                 </Tag>
               </Descriptions.Item>
               <Descriptions.Item label={dict.trafficUsed}>
-                <Tag color="blue">{SizeFormatter.sizeFormat(infoAdmin.trafficUsedBytes || 0)}</Tag>
+                <Tag color={isQuotaExhausted(infoAdmin) ? 'red' : 'blue'}>{SizeFormatter.sizeFormat(infoAdmin.trafficUsedBytes || 0)}</Tag>
               </Descriptions.Item>
               <Descriptions.Item label={dict.colQuota}>
                 <Tag color={infoAdmin.volumeGB ? 'purple' : 'green'}>
@@ -970,7 +987,7 @@ export default function AdminAccessPage() {
                 {infoAdmin.createdAt ? IntlUtil.formatDate(infoAdmin.createdAt, datepicker) : '-'}
               </Descriptions.Item>
               <Descriptions.Item label={dict.detailsRemaining}>
-                <Tag color={isExpired(infoAdmin) ? 'red' : 'green'}>{getExpiryText(infoAdmin)}</Tag>
+                <Tag color={isTimeExpired(infoAdmin) ? 'red' : 'green'}>{getExpiryText(infoAdmin)}</Tag>
                 {infoAdmin.expiryTime > 0 && (
                   <span style={{ fontSize: '11px', opacity: 0.7, marginInlineStart: 8 }}>
                     ({IntlUtil.formatDate(infoAdmin.expiryTime, datepicker)})

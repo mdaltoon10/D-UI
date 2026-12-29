@@ -105,6 +105,12 @@ func attachCandidates(db *gorm.DB, sourceID int) *gorm.DB {
 	return q
 }
 
+// mainPanelAttachCandidates restricts inbound-level client attachment to clients
+// belonging to the main panel (excluding reseller/admin panel clients).
+func mainPanelAttachCandidates(db *gorm.DB, sourceID int) *gorm.DB {
+	return attachCandidates(db, sourceID).Where("TRIM(COALESCE(c.created_by, '')) = ''")
+}
+
 const attachedToTargetsSQL = "(SELECT COUNT(*) FROM client_inbounds AS dst WHERE dst.client_id = c.id AND dst.inbound_id IN ?) = ?"
 
 func eligibleAttachCandidates(q *gorm.DB, targets []int) *gorm.DB {
@@ -185,7 +191,7 @@ func (s *ClientService) ListAttachCandidates(ctx context.Context, p AttachCandid
 		return nil, err
 	}
 	resp := &AttachCandidatePage{Items: []AttachCandidate{}, Groups: []string{}}
-	eligible := eligibleAttachCandidates(attachCandidates(db, p.SourceID), targets)
+	eligible := eligibleAttachCandidates(mainPanelAttachCandidates(db, p.SourceID), targets)
 	if p.Freeze {
 		if len(targets) == 0 {
 			return nil, fmt.Errorf("select attachment targets first")
@@ -217,12 +223,12 @@ func (s *ClientService) ListAttachCandidates(ctx context.Context, p AttachCandid
 	}
 
 	if p.SourceID == 0 {
-		if err := attachCandidates(db, 0).Where("c.group_name <> ''").
+		if err := mainPanelAttachCandidates(db, 0).Where("c.group_name <> ''").
 			Distinct("c.group_name").Order("c.group_name").Limit(100).Pluck("c.group_name", &resp.Groups).Error; err != nil {
 			return nil, err
 		}
 	}
-	filtered := filteredAttachCandidates(attachCandidates(db, p.SourceID), p.SourceID, p.Search, p.Group)
+	filtered := filteredAttachCandidates(mainPanelAttachCandidates(db, p.SourceID), p.SourceID, p.Search, p.Group)
 	if err := filtered.Count(&resp.Total).Error; err != nil {
 		return nil, err
 	}
@@ -256,7 +262,7 @@ func (s *ClientService) BulkAttachSelection(ctx context.Context, inboundSvc *Inb
 		return nil, false, fmt.Errorf("select attachment targets first")
 	}
 	stale := fmt.Errorf("client attachment selection changed; clear the selection and select clients again")
-	q := eligibleAttachCandidates(attachCandidates(db, selection.SourceID), targets)
+	q := eligibleAttachCandidates(mainPanelAttachCandidates(db, selection.SourceID), targets)
 	var records []*model.ClientRecord
 	switch selection.Mode {
 	case "explicit":

@@ -421,6 +421,170 @@ func TestPortalLoginAndNoRedirectLoop(t *testing.T) {
 			if detachOkStatus != http.StatusOK || detachOkBody["success"] != true {
 				t.Fatalf("expected detach allowed1 to succeed, got status=%d body=%+v", detachOkStatus, detachOkBody)
 			}
+
+			// 9. Main-panel inbound attach candidates & selection must EXCLUDE reseller clients,
+			//    keeping owner and reseller attach flows strictly separated.
+			ownerClient := newCookieClient(t, 5)
+			ownerCSRF := fetchPortalCSRFToken(t, ownerClient, srv.URL+trimmed+"/csrf-token")
+			oStatus, oLogin := postJSON(t, ownerClient, srv.URL+trimmed+"/login", ownerCSRF, map[string]any{
+				"username":         "MainOwner",
+				"password":         "owner-pass-123",
+				"isResellerPortal": false,
+			}, nil)
+			if oStatus != http.StatusOK || oLogin["success"] != true {
+				t.Fatalf("owner login failed: status=%d resp=%+v", oStatus, oLogin)
+			}
+			ownerPanelCSRF := fetchPortalCSRFToken(t, ownerClient, srv.URL+trimmed+"/panel/csrf-token")
+			mainEmail := "main-panel-only@test"
+			mStatus, mBody := postJSON(t, ownerClient, srv.URL+trimmed+"/panel/api/clients/add", ownerPanelCSRF, map[string]any{
+				"client": map[string]any{
+					"email":  mainEmail,
+					"id":     "33333333-3333-4333-8333-333333333333",
+					"enable": true,
+					"subId":  "main-sub-1",
+				},
+				"inboundIds": []int{allowed1.Id},
+			}, nil)
+			if mStatus != http.StatusOK || mBody["success"] != true {
+				t.Fatalf("owner create client failed: status=%d body=%+v", mStatus, mBody)
+			}
+			candResp, err := ownerClient.Get(srv.URL + trimmed + "/panel/api/clients/attachCandidates?inboundIds=" + strconv.Itoa(forbidden.Id))
+			if err != nil {
+				t.Fatalf("GET attachCandidates: %v", err)
+			}
+			var candEnvelope struct {
+				Success bool `json:"success"`
+				Obj     struct {
+					Total    int64 `json:"total"`
+					Eligible int64 `json:"eligible"`
+					Items    []struct {
+						ID    int    `json:"id"`
+						Email string `json:"email"`
+					} `json:"items"`
+				} `json:"obj"`
+			}
+			if err := json.NewDecoder(candResp.Body).Decode(&candEnvelope); err != nil {
+				candResp.Body.Close()
+				t.Fatalf("decode attachCandidates: %v", err)
+			}
+			candResp.Body.Close()
+			if candResp.StatusCode != http.StatusOK || !candEnvelope.Success {
+				t.Fatalf("attachCandidates failed: status=%d env=%+v", candResp.StatusCode, candEnvelope)
+			}
+			if candEnvelope.Obj.Total != 1 || candEnvelope.Obj.Eligible != 1 || len(candEnvelope.Obj.Items) != 1 || candEnvelope.Obj.Items[0].Email != mainEmail {
+				t.Fatalf("expected only main panel client in attachCandidates, got %+v", candEnvelope.Obj)
+			}
+
+			// Freeze allMatching selection and attach to forbidden inbound (owner's new inbound).
+			freezeResp, err := ownerClient.Get(srv.URL + trimmed + "/panel/api/clients/attachCandidates?inboundIds=" + strconv.Itoa(forbidden.Id) + "&freeze=true")
+			if err != nil {
+				t.Fatalf("GET attachCandidates freeze: %v", err)
+			}
+			var freezeEnv struct {
+				Success bool `json:"success"`
+				Obj     struct {
+					Eligible   int64  `json:"eligible"`
+					ScopeToken string `json:"scopeToken"`
+				} `json:"obj"`
+			}
+			if err := json.NewDecoder(freezeResp.Body).Decode(&freezeEnv); err != nil {
+				freezeResp.Body.Close()
+				t.Fatalf("decode freeze response: %v", err)
+			}
+			freezeResp.Body.Close()
+			if !freezeEnv.Success || freezeEnv.Obj.Eligible != 1 || freezeEnv.Obj.ScopeToken == "" {
+				t.Fatalf("unexpected freeze response: %+v", freezeEnv)
+			}
+			jobStatus, jobBody := postJSON(t, ownerClient, srv.URL+trimmed+"/panel/api/clients/bulkAttach", ownerPanelCSRF, map[string]any{
+				"inboundIds": []int{forbidden.Id},
+				"selection": map[string]any{
+					"mode":       "allMatching",
+					"scopeToken": freezeEnv.Obj.ScopeToken,
+				},
+			}, nil)
+			if jobStatus != http.StatusOK || jobBody["success"] != true {
+				t.Fatalf("bulkAttach allMatching failed: status=%d body=%+v", jobStatus, jobBody)
+			}
+			jobID := jobBody["obj"].(map[string]any)["jobId"].(string)
+			var attachedDone bool
+			for i := 0; i < 40; i++ {
+				time.Sleep(50 * time.Millisecond)
+				sResp, err := ownerClient.Get(srv.URL + trimmed + "/panel/api/clients/bulkAttach/" + jobID)
+				if err != nil {
+					t.Fatalf("poll bulkAttach: %v", err)
+				}
+				var sEnv struct {
+					Success bool `json:"success"`
+					Obj     struct {
+						Running bool   `json:"running"`
+						Error   string `json:"error"`
+						Result  struct {
+							Attached int `json:"attached"`
+						} `json:"result"`
+					} `json:"obj"`
+				}
+				if err := json.NewDecoder(sResp.Body).Decode(&sEnv); err != nil {
+					sResp.Body.Close()
+					t.Fatalf("decode bulkAttach status: %v", err)
+				}
+				sResp.Body.Close()
+				if !sEnv.Obj.Running {
+					if sEnv.Obj.Error != "" || sEnv.Obj.Result.Attached != 1 {
+						t.Fatalf("expected exactly 1 main-panel client attached, got %+v", sEnv.Obj)
+					}
+					attachedDone = true
+					break
+				}
+			}
+			if !attachedDone {
+				t.Fatal("bulkAttach job did not finish in time")
+			}
+			var resellerAttachedToNew int64
+			if err := db.Model(&model.ClientInbound{}).Where("client_id = ? AND inbound_id = ?", rec.Id, forbidden.Id).Count(&resellerAttachedToNew).Error; err != nil {
+				t.Fatalf("check reseller client inbound count: %v", err)
+			}
+			if resellerAttachedToNew != 0 {
+				t.Fatalf("reseller client %q was unexpectedly attached to main-panel inbound %d", subsetEmail, forbidden.Id)
+			}
+
+			// Explicit selection containing a reseller client ID must be rejected.
+			badJobStatus, badJobBody := postJSON(t, ownerClient, srv.URL+trimmed+"/panel/api/clients/bulkAttach", ownerPanelCSRF, map[string]any{
+				"inboundIds": []int{forbidden.Id},
+				"selection": map[string]any{
+					"mode":      "explicit",
+					"clientIds": []int{rec.Id},
+				},
+			}, nil)
+			if badJobStatus != http.StatusOK || badJobBody["success"] != true {
+				t.Fatalf("explicit bulkAttach job start failed: status=%d body=%+v", badJobStatus, badJobBody)
+			}
+			badJobID := badJobBody["obj"].(map[string]any)["jobId"].(string)
+			var rejected bool
+			for i := 0; i < 40; i++ {
+				time.Sleep(50 * time.Millisecond)
+				sResp, err := ownerClient.Get(srv.URL + trimmed + "/panel/api/clients/bulkAttach/" + badJobID)
+				if err != nil {
+					t.Fatalf("poll explicit bulkAttach: %v", err)
+				}
+				var sEnv struct {
+					Obj struct {
+						Running bool   `json:"running"`
+						Error   string `json:"error"`
+					} `json:"obj"`
+				}
+				_ = json.NewDecoder(sResp.Body).Decode(&sEnv)
+				sResp.Body.Close()
+				if !sEnv.Obj.Running {
+					if sEnv.Obj.Error == "" {
+						t.Fatal("expected explicit bulkAttach with reseller client ID to be rejected")
+					}
+					rejected = true
+					break
+				}
+			}
+			if !rejected {
+				t.Fatal("explicit bulkAttach job did not finish in time")
+			}
 		})
 	}
 }

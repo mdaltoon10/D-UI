@@ -1017,11 +1017,15 @@ export default function ClientsAdminPage() {
     {
       title: dict.colTrafficUsed,
       key: 'trafficUsedBytes',
-      render: (record: ResellerAdmin) => (
-        <span style={{ fontWeight: 600, color: 'var(--ant-color-text-secondary)' }}>
-          {SizeFormatter.sizeFormat(record.trafficUsedBytes || 0)}
-        </span>
-      ),
+      render: (record: ResellerAdmin) => {
+        const quotaBytes = (record.volumeGB || 0) * 1024 * 1024 * 1024;
+        const exhausted = quotaBytes > 0 && (record.trafficUsedBytes || 0) >= quotaBytes;
+        return (
+          <span style={{ fontWeight: 600, color: exhausted ? 'var(--ant-color-error)' : 'var(--ant-color-text-secondary)' }}>
+            {SizeFormatter.sizeFormat(record.trafficUsedBytes || 0)}
+          </span>
+        );
+      },
     },
     {
       title: dict.colExpiry,
@@ -1044,11 +1048,23 @@ export default function ClientsAdminPage() {
     {
       title: dict.colStatus,
       key: 'enable',
-      render: (record: ResellerAdmin) => (
-        <Tag color={record.enable ? 'success' : 'error'} style={{ borderRadius: 6 }}>
-          {record.enable ? adminDict.statusActive : adminDict.statusDisabled}
-        </Tag>
-      ),
+      render: (record: ResellerAdmin) => {
+        const timeExpired = (record.expiryTime || 0) > 0 && record.expiryTime <= Date.now();
+        const quotaBytes = (record.volumeGB || 0) * 1024 * 1024 * 1024;
+        const quotaExhausted = quotaBytes > 0 && (record.trafficUsedBytes || 0) >= quotaBytes;
+        if (timeExpired || quotaExhausted) {
+          return (
+            <Tag color="red" style={{ borderRadius: 6 }}>
+              {adminDict.statusExpired}
+            </Tag>
+          );
+        }
+        return (
+          <Tag color={record.enable ? 'success' : 'default'} style={{ borderRadius: 6 }}>
+            {record.enable ? adminDict.statusActive : adminDict.statusDisabled}
+          </Tag>
+        );
+      },
     },
   ];
 
