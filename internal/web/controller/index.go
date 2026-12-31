@@ -101,7 +101,7 @@ func (a *IndexController) portalLoginRoot(c *gin.Context) {
 		c.Redirect(http.StatusTemporaryRedirect, portalBase+"panel/")
 		return
 	}
-	serveDistPage(c, http.StatusOK, "login.html")
+	serveDistPage(c, "login.html")
 }
 
 // index handles the root route, redirecting logged-in users to the panel or showing the login page.
@@ -115,7 +115,7 @@ func (a *IndexController) index(c *gin.Context) {
 			c.Redirect(http.StatusTemporaryRedirect, portalBase+"panel/")
 			return
 		}
-		serveDistPage(c, http.StatusOK, "login.html")
+		serveDistPage(c, "login.html")
 		return
 	}
 	if session.IsLogin(c) {

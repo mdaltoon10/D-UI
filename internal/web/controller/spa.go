@@ -84,7 +84,7 @@ func (a *XUIController) HandleNoRoutePanelSPA(c *gin.Context) bool {
 	if _, isRerouted := middleware.ResellerRerouteBasePath(c.Request.Context()); isRerouted {
 		if !isStaticAssetPath(reqPath) && !strings.Contains(reqPath, "/api/") && !strings.Contains(reqPath, "/ws") {
 			if !session.IsLogin(c) {
-				serveDistPage(c, http.StatusUnauthorized, "login.html")
+				serveDistPage(c, "login.html")
 			} else {
 				if !session.HasResellerSession(c) && session.GetMasterUser(c) != nil {
 					if wp := c.GetString("reseller_web_path"); wp != "" && wp != "portal" {
@@ -110,7 +110,7 @@ func (a *XUIController) HandleNoRoutePanelSPA(c *gin.Context) bool {
 			if isAjax(c) {
 				pureJsonMsg(c, http.StatusUnauthorized, false, I18nWeb(c, "pages.login.loginAgain"))
 			} else {
-				serveDistPage(c, http.StatusUnauthorized, "login.html")
+				serveDistPage(c, "login.html")
 			}
 			c.Abort()
 			return true
