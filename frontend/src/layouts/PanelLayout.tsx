@@ -3,6 +3,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router';
 import { useWebSocketBridge } from '@/api/websocketBridge';
 import { usePageTitle } from '@/hooks/usePageTitle';
 import CommandPalette from '@/components/command-palette/CommandPalette';
+import PwaInstallPrompt from '@/components/pwa/PwaInstallPrompt';
 
 const isAllowedResellerPath = (p: string) =>
   p === '/' || p === '/clients' || p === '/authentication' || p.startsWith('/portal');
@@ -54,6 +55,7 @@ export default function PanelLayout() {
     <>
       <Outlet />
       <CommandPalette />
+      <PwaInstallPrompt />
     </>
   );
 }

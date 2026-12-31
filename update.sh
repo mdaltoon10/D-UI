@@ -297,6 +297,17 @@ setup_fail2ban() {
     return 0
 }
 
+# The hourly IP certificate job runs its own copy of the helpers in /usr/bin/x-ui.
+refresh_ip_ssl_job() {
+    [[ -f /root/cert/ip/.xui-ip-ssl/renew-v1 ]] || return 0
+    grep -Fq 'ip_ssl_refresh_runner()' /usr/bin/x-ui || return 0
+    echo -e "${green}Refreshing IP certificate renewal job...${plain}"
+    if ! /usr/bin/x-ui refresh-ip-ssl-job; then
+        echo -e "${yellow}The IP certificate renewal job could not be refreshed. Issue the certificate again from the SSL menu.${plain}"
+    fi
+    return 0
+}
+
 # The hardened unit makes /usr, /boot, /efi and /etc read-only. The panel's own
 # updater is expected to escape that sandbox by running this script through a
 # transient systemd-run unit; when systemd-run is unavailable it starts this
@@ -317,6 +328,22 @@ require_writable_update_paths() {
         fi
         rm -f "$probe"
     done
+}
+
+# Runs before any package or file changes, and again before stopping/replacing
+# live files. Explicit Docker images are always refused even with a stale unit;
+# init-bearing containers with a real unit remain supported unless XUI_IN_DOCKER=true.
+require_service_unit() {
+    if [[ "${XUI_IN_DOCKER:-}" == "true" ]]; then
+        _fail "ERROR: This panel runs from a container image and cannot be updated in place. Update the image and recreate the container on the host with 'docker compose pull && docker compose up -d', or 'git pull && docker compose up -d --build' if you build it from the repository."
+    fi
+    local unit="${xui_service}/d-ui.service"
+    [[ $release == "alpine" ]] && unit="/etc/init.d/d-ui"
+    [[ -f "${unit}" ]] && return 0
+    if [[ -f /.dockerenv || -f /run/.containerenv ]]; then
+        _fail "ERROR: This panel runs from a container image and cannot be updated in place. Update the image and recreate the container on the host with 'docker compose pull && docker compose up -d', or 'git pull && docker compose up -d --build' if you build it from the repository."
+    fi
+    _fail "ERROR: d-ui service unit not installed."
 }
 
 # Major version of the local systemd, 0 when it cannot be determined. The
@@ -592,12 +619,7 @@ update_x-ui() {
         requested_tag="${explicit_tag}"
         echo -e "${green}Using update tag: ${tag_version}${plain}"
     else
-        local latest_url
-        latest_url=$("${curl_cmd[@]}" -sSLI -o /dev/null -w '%{url_effective}' --retry 3 --connect-timeout 15 --max-time 30 "https://github.com/mdaltoon10/D-UI/releases/latest" 2> /dev/null)
-        tag_version=${latest_url##*/tag/}
-        if [[ "$tag_version" == "$latest_url" || "$tag_version" == "latest" ]]; then
-            tag_version=""
-        fi
+        tag_version=$("${curl_cmd[@]}" -Ls "https://api.github.com/repos/mdaltoon10/D-UI/releases/latest" 2> /dev/null | sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p')
         if [[ -z "$tag_version" ]]; then
             tag_version=$("${curl_cmd[@]}" -Ls "https://api.github.com/repos/mdaltoon10/D-UI/releases/latest" 2> /dev/null | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
         fi
@@ -607,6 +629,9 @@ update_x-ui() {
             echo -e "${yellow}No stable release found; using rolling dev channel: ${tag_version}${plain}"
         elif [[ -z "$tag_version" ]]; then
             _fail "ERROR: Failed to fetch d-ui version, it may be due to GitHub API restrictions, please try it later"
+        fi
+        if [[ ! "$tag_version" =~ ^v?[0-9]{1,6}\.[0-9]{1,6}(\.[0-9]{1,6})?([.-][0-9A-Za-z.-]+)?$ ]]; then
+            _fail "ERROR: GitHub API returned an unexpected x-ui version: ${tag_version}"
         fi
     fi
     echo -e "Got d-ui latest version: ${tag_version}, beginning the installation..."
@@ -659,23 +684,16 @@ update_x-ui() {
     fi
 
     if [[ -e "${xui_folder}/" ]]; then
+        require_service_unit
         echo -e "${green}Stopping d-ui...${plain}"
         # Keep the stopped, disabled unit in place so an update can be retried
         # if migration fails before the replacement unit is installed.
         if [[ $release == "alpine" ]]; then
-            if [ -f "/etc/init.d/d-ui" ]; then
-                rc-service d-ui stop > /dev/null 2>&1
-                rc-update del d-ui > /dev/null 2>&1
-            else
-                _fail "ERROR: d-ui service unit not installed."
-            fi
+            rc-service d-ui stop > /dev/null 2>&1
+            rc-update del d-ui > /dev/null 2>&1
         else
-            if [ -f "${xui_service}/d-ui.service" ]; then
-                systemctl stop d-ui > /dev/null 2>&1
-                systemctl disable d-ui > /dev/null 2>&1
-            else
-                _fail "ERROR: d-ui systemd unit not installed."
-            fi
+            systemctl stop d-ui > /dev/null 2>&1
+            systemctl disable d-ui > /dev/null 2>&1
         fi
         # Kill any leftover mtg (MTProto) sidecars. d-ui runs them outside its own
         # lifecycle, so on Linux a stale one can survive the stop and keep holding
@@ -752,6 +770,16 @@ update_x-ui() {
     echo -e "${green}Changing owner...${plain}"
     chown -R root:root ${xui_folder} > /dev/null 2>&1
 
+    if [[ -f /usr/local/libexec/3x-ui-pg-maintenance ]]; then
+        echo -e "${green}Refreshing PostgreSQL maintenance runner...${plain}"
+        if install -m 0755 -o root -g root "${xui_folder}/x-ui" /usr/local/libexec/3x-ui-pg-maintenance.new; then
+            mv -f /usr/local/libexec/3x-ui-pg-maintenance.new /usr/local/libexec/3x-ui-pg-maintenance
+        else
+            rm -f /usr/local/libexec/3x-ui-pg-maintenance.new
+            _fail "ERROR: Failed to refresh PostgreSQL maintenance runner"
+        fi
+    fi
+
     if [ -f "${xui_folder}/bin/config.json" ]; then
         echo -e "${green}Changing on config file permissions...${plain}"
         chmod 640 ${xui_folder}/bin/config.json > /dev/null 2>&1
@@ -766,6 +794,7 @@ update_x-ui() {
         _fail "ERROR: Database migration failed; d-ui was not started. Fix the migration error and rerun the update."
     fi
     setup_fail2ban
+    refresh_ip_ssl_job
 
     if [[ $release == "alpine" ]]; then
         echo -e "${green}Installing startup unit d-ui.rc...${plain}"
@@ -869,6 +898,7 @@ update_x-ui() {
 
 echo -e "${green}Running...${plain}"
 prepare_update_environment
+require_service_unit
 require_writable_update_paths
 install_base
 update_x-ui $1

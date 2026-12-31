@@ -90,7 +90,7 @@ func pwaHeadInjection(basePath, pageName string) []byte {
 	}
 
 	basePath = normalizeWebBasePath(basePath)
-	return []byte(`<link rel="icon" type="image/png" href="` + htmlpkg.EscapeString(basePath+"icons/d-ui-64.png") + `"><link rel="apple-touch-icon" href="` + htmlpkg.EscapeString(basePath+"icons/d-ui-192.png") + `"><link rel="manifest" href="` + htmlpkg.EscapeString(basePath+"manifest.webmanifest") + `"><script data-cfasync="false" defer src="` + htmlpkg.EscapeString(basePath+"pwa-register.js") + `"></script>`)
+	return []byte(`<meta name="theme-color" content="#000000"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="d-ui"><link rel="icon" type="image/png" href="` + htmlpkg.EscapeString(basePath+"icons/d-ui-64.png?v=d-ui-2") + `"><link rel="apple-touch-icon" sizes="192x192" href="` + htmlpkg.EscapeString(basePath+"icons/d-ui-192.png?v=d-ui-2") + `"><link rel="manifest" href="` + htmlpkg.EscapeString(basePath+"manifest.webmanifest") + `"><script data-cfasync="false" defer src="` + htmlpkg.EscapeString(basePath+"pwa-register.js") + `"></script>`)
 }
 
 // marshalJSString encodes s as a JSON string literal with HTML-sensitive characters
@@ -100,7 +100,7 @@ func marshalJSString(s string) string {
 	return string(b)
 }
 
-func serveDistPage(c *gin.Context, status int, name string) {
+func serveDistPage(c *gin.Context, name string) {
 	body, err := fs.ReadFile(distFS, "dist/"+name)
 	if err != nil {
 		c.String(http.StatusInternalServerError, "missing embedded page: %s", name)
@@ -165,5 +165,5 @@ func serveDistPage(c *gin.Context, status int, name string) {
 	c.Header("Pragma", "no-cache")
 	c.Header("Expires", "0")
 	c.Header("Last-Modified", distPageBuildTime.UTC().Format(http.TimeFormat))
-	c.Data(status, "text/html; charset=utf-8", out)
+	c.Data(http.StatusOK, "text/html; charset=utf-8", out)
 }

@@ -465,12 +465,10 @@ export default function AppSidebar({ confirmLeave }: AppSidebarProps = {}) {
         : null;
 
   const [openKeys, setOpenKeys] = useState<string[]>(() => (openSubmenu ? [openSubmenu] : []));
-  const [prevOpenSubmenu, setPrevOpenSubmenu] = useState(openSubmenu);
-  if (openSubmenu !== prevOpenSubmenu) {
-    setPrevOpenSubmenu(openSubmenu);
-    if (openSubmenu && !openKeys.includes(openSubmenu)) {
-      setOpenKeys([...openKeys, openSubmenu]);
-    }
+  const [prevPathname, setPrevPathname] = useState(pathname);
+  if (pathname !== prevPathname) {
+    setPrevPathname(pathname);
+    setOpenKeys(openSubmenu ? [openSubmenu] : []);
   }
 
   const toMenuItems = useCallback(

@@ -36,6 +36,13 @@ interface Window {
   X_UI_RESELLER_USER?: string;
   X_UI_RESELLER_WEB_PATH?: string;
   __SUB_PAGE_DATA__?: SubPageData;
+  __DUI_INSTALL_PROMPT__?: BeforeInstallPromptEvent | null;
+}
+
+interface BeforeInstallPromptEvent extends Event {
+  readonly platforms?: string[];
+  readonly userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+  prompt(): Promise<void>;
 }
 
 declare module 'persian-calendar-suite' {
